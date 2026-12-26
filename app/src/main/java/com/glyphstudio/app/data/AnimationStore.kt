@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -20,8 +21,8 @@ private val Context.glyphDataStore: DataStore<Preferences> by preferencesDataSto
 /**
  * Local persistence layer backed by Jetpack DataStore + kotlinx.serialization JSON.
  * Stores user animations (seeded with the 7 starter presets), static editor designs,
- * master brightness, favorite/last preset IDs for Quick Settings Tile & Glance Widget,
- * and supports full JSON Export / Import.
+ * Composer audio-synced sequences, Reaction Game personal best, Quick Tile mode,
+ * master brightness, favorite/last preset IDs, and supports full JSON Export / Import.
  */
 class AnimationStore(private val context: Context) {
 
@@ -34,8 +35,12 @@ class AnimationStore(private val context: Context) {
     private object Keys {
         val ANIMATIONS_JSON = stringPreferencesKey("animations_json")
         val STATIC_DESIGNS_JSON = stringPreferencesKey("static_designs_json")
+        val COMPOSER_SEQUENCES_JSON = stringPreferencesKey("composer_sequences_json")
+        val LAST_SEQUENCE_ID = stringPreferencesKey("last_sequence_id")
         val LAST_PRESET_ID = stringPreferencesKey("last_preset_id")
         val FAVORITE_PRESET_ID = stringPreferencesKey("favorite_preset_id")
+        val QUICK_TILE_MODE = stringPreferencesKey("quick_tile_mode")
+        val REACTION_BEST_MS = longPreferencesKey("reaction_best_ms")
         val MASTER_BRIGHTNESS = floatPreferencesKey("master_brightness")
         val LIVE_HARDWARE_SYNC = booleanPreferencesKey("live_hardware_sync")
     }
@@ -61,6 +66,30 @@ class AnimationStore(private val context: Context) {
             runCatching { json.decodeFromString<List<GlyphStaticDesign>>(raw) }
                 .getOrDefault(emptyList())
         }
+    }
+
+    val composerSequencesFlow: Flow<List<ComposerSequence>> = context.glyphDataStore.data.map { prefs ->
+        val raw = prefs[Keys.COMPOSER_SEQUENCES_JSON]
+        if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching { json.decodeFromString<List<ComposerSequence>>(raw) }
+                .getOrDefault(emptyList())
+                .map { it.normalized() }
+        }
+    }
+
+    val lastSequenceIdFlow: Flow<String?> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.LAST_SEQUENCE_ID]
+    }
+
+    val quickTileModeFlow: Flow<QuickTileMode> = context.glyphDataStore.data.map { prefs ->
+        val raw = prefs[Keys.QUICK_TILE_MODE]
+        QuickTileMode.entries.find { it.name == raw } ?: QuickTileMode.VISUALIZER
+    }
+
+    val reactionBestMsFlow: Flow<Long?> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.REACTION_BEST_MS]?.takeIf { it > 0L }
     }
 
     val lastPresetIdFlow: Flow<String> = context.glyphDataStore.data.map { prefs ->
@@ -221,5 +250,87 @@ class AnimationStore(private val context: Context) {
         }
         require(importedCount > 0) { "No animations or static designs found in JSON." }
         importedCount
+    }
+
+    suspend fun upsertComposerSequence(sequence: ComposerSequence) {
+        val normalized = sequence.normalized()
+        val current = composerSequencesFlow.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == normalized.id }
+        if (idx >= 0) current[idx] = normalized else current.add(0, normalized)
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.COMPOSER_SEQUENCES_JSON] = json.encodeToString(current)
+            prefs[Keys.LAST_SEQUENCE_ID] = normalized.id
+        }
+    }
+
+    suspend fun deleteComposerSequence(id: String) {
+        val current = composerSequencesFlow.first().filterNot { it.id == id }
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.COMPOSER_SEQUENCES_JSON] = json.encodeToString(current)
+            if (prefs[Keys.LAST_SEQUENCE_ID] == id) {
+                if (current.isNotEmpty()) {
+                    prefs[Keys.LAST_SEQUENCE_ID] = current.first().id
+                } else {
+                    prefs.remove(Keys.LAST_SEQUENCE_ID)
+                }
+            }
+        }
+    }
+
+    suspend fun setLastSequenceId(id: String) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.LAST_SEQUENCE_ID] = id
+        }
+    }
+
+    suspend fun setQuickTileMode(mode: QuickTileMode) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.QUICK_TILE_MODE] = mode.name
+        }
+    }
+
+    suspend fun updateReactionBestMs(timeMs: Long): Boolean {
+        if (timeMs <= 0L) return false
+        var isNewBest = false
+        context.glyphDataStore.edit { prefs ->
+            val current = prefs[Keys.REACTION_BEST_MS]
+            if (current == null || current <= 0L || timeMs < current) {
+                prefs[Keys.REACTION_BEST_MS] = timeMs
+                isNewBest = true
+            }
+        }
+        return isNewBest
+    }
+
+    fun exportSequenceAsJson(sequence: ComposerSequence): String {
+        val bundle = ComposerExportBundle(
+            schemaVersion = 1,
+            device = "24111",
+            sequences = listOf(sequence.normalized())
+        )
+        return json.encodeToString(bundle)
+    }
+
+    suspend fun importSequenceFromJson(rawJson: String): Result<ComposerSequence> = runCatching {
+        val trimmed = rawJson.trim()
+        require(trimmed.isNotEmpty()) { "JSON payload is empty." }
+
+        val sequences: List<ComposerSequence> = runCatching {
+            json.decodeFromString<ComposerExportBundle>(trimmed).sequences
+        }.recoverCatching {
+            listOf(json.decodeFromString<ComposerSequence>(trimmed))
+        }.getOrThrow()
+
+        require(sequences.isNotEmpty()) { "No Composer sequences found in JSON." }
+        var firstImported: ComposerSequence? = null
+        sequences.forEach { seq ->
+            val withFreshId = seq.copy(
+                id = "seq_${UUID.randomUUID()}",
+                hits = seq.hits.map { it.copy(id = UUID.randomUUID().toString()) }
+            ).normalized()
+            upsertComposerSequence(withFreshId)
+            if (firstImported == null) firstImported = withFreshId
+        }
+        firstImported!!
     }
 }

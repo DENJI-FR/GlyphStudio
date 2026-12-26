@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,8 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glyphstudio.app.GlyphStudioApp
 import com.glyphstudio.app.R
-import com.glyphstudio.app.data.StarterPresets
-import com.glyphstudio.app.system.GlyphTileService
+import com.glyphstudio.app.data.QuickTileMode
+import com.glyphstudio.app.service.GlyphQuickTileService
 import com.glyphstudio.app.system.GlyphWidgetReceiver
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
@@ -75,8 +73,9 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
     val timerRemainingSec by app.utilityEngine.timerRemainingSec.collectAsState()
     val timerRunning by app.utilityEngine.timerRunning.collectAsState()
 
-    val animations by app.animationStore.animationsFlow.collectAsState(initial = StarterPresets.all)
-    val favoriteId by app.animationStore.favoritePresetIdFlow.collectAsState(initial = StarterPresets.all.first().id)
+    val quickTileMode by app.animationStore.quickTileModeFlow.collectAsState(initial = QuickTileMode.VISUALIZER)
+    val lastSequenceId by app.animationStore.lastSequenceIdFlow.collectAsState(initial = null)
+    val sequences by app.animationStore.composerSequencesFlow.collectAsState(initial = emptyList())
 
     LaunchedEffect(Unit) {
         app.utilityEngine.refreshBattery()
@@ -236,52 +235,62 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
             }
         }
 
-        // Quick Settings Tile (`TileService`)
+        // Quick Settings Tile ("Glyph3A")
         item {
-            val favName = animations.find { it.id == favoriteId }?.name ?: "Arc Wave"
+            val lastSeqName = sequences.find { it.id == lastSequenceId }?.name
+                ?: sequences.firstOrNull()?.name
+                ?: "Last Animator Preset"
             FrostedCard(padding = 14.dp) {
-                SectionHeader(title = "Quick Settings Tile", trailing = "ONE-TAP")
+                SectionHeader(title = "Quick Settings Tile", trailing = "GLYPH3A")
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Favorite preset toggled from the notification shade: $favName",
+                    text = when (quickTileMode) {
+                        QuickTileMode.VISUALIZER -> "Single tap toggles the Pro FFT Music Visualizer (requires audio permission)."
+                        QuickTileMode.TORCH -> "Single tap toggles full 36-LED Glyph Torch."
+                        QuickTileMode.LAST_SEQUENCE -> "Single tap replays: $lastSeqName"
+                    },
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(animations, key = { it.id }) { anim ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickTileMode.entries.forEach { mode ->
                         StudioChip(
-                            label = anim.name,
-                            selected = anim.id == favoriteId,
+                            label = mode.label,
+                            selected = mode == quickTileMode,
                             accentColor = NothingRed,
                             selectedTextColor = GlyphWhite,
                             onClick = {
-                                scope.launch { app.animationStore.setFavoritePresetId(anim.id) }
-                                Toast.makeText(context, "QS Tile favorite: ${anim.name}", Toast.LENGTH_SHORT).show()
-                            }
+                                scope.launch {
+                                    app.animationStore.setQuickTileMode(mode)
+                                    GlyphQuickTileService.requestUpdate(context)
+                                }
+                                Toast.makeText(context, "Glyph3A mode: ${mode.label}", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 StudioActionButton(
-                    label = "Add Tile to Quick Settings",
+                    label = "Add \"Glyph3A\" Tile",
                     onClick = {
                         val sbm = context.getSystemService(StatusBarManager::class.java)
                         if (sbm != null) {
                             sbm.requestAddTileService(
-                                ComponentName(context, GlyphTileService::class.java),
-                                context.getString(R.string.tile_label),
+                                ComponentName(context, GlyphQuickTileService::class.java),
+                                context.getString(R.string.quick_tile_label),
                                 Icon.createWithResource(context, R.drawable.ic_glyph_tile),
                                 context.mainExecutor
                             ) { resultCode ->
                                 val msg = if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
-                                    "GlyphStudio tile added"
+                                    "Glyph3A tile added"
                                 } else {
-                                    "Tile prompt closed — you can also drag it from Edit Tiles"
+                                    "Tile prompt closed — drag Glyph3A from Edit Tiles"
                                 }
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         } else {
-                            Toast.makeText(context, "Add GlyphStudio from Quick Settings edit", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Add Glyph3A from Quick Settings edit", Toast.LENGTH_SHORT).show()
                         }
                     },
                     modifier = Modifier.fillMaxWidth()

@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">GlyphStudio</string>
     <string name="tile_label">GlyphStudio</string>
+    <string name="quick_tile_label">Glyph3A</string>
     <string name="widget_label">GlyphStudio Controls</string>
     <string name="widget_description">Toggle Torch, stop Glyph lights, or launch your last preset.</string>
 </resources>

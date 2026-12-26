@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,16 +20,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesomeMotion
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,10 +48,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.glyphstudio.app.data.StudioTab
-import com.glyphstudio.app.ui.AnimatorScreen
+import com.glyphstudio.app.ui.ComposerScreen
 import com.glyphstudio.app.ui.DashboardScreen
 import com.glyphstudio.app.ui.EditorScreen
 import com.glyphstudio.app.ui.LabScreen
+import com.glyphstudio.app.ui.Phone3aLockScreen
+import com.glyphstudio.app.ui.PlayScreen
 import com.glyphstudio.app.ui.UtilitiesScreen
 import com.glyphstudio.app.ui.theme.GlyphStudioTheme
 import com.glyphstudio.app.ui.theme.GlyphWhite
@@ -67,35 +72,55 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Bind shared Glyph session once; never closed across tab switches.
-        studioApp.glyphController.init()
+        // Bind shared Glyph session only on Nothing Phone (3a) / (3a) Pro hardware.
+        if (studioApp.glyphController.isHardwarePhone3a) {
+            studioApp.glyphController.init()
+        }
 
         setContent {
             GlyphStudioTheme {
-                GlyphStudioRoot(app = studioApp)
+                var isPhone3a by remember { mutableStateOf(studioApp.glyphController.isHardwarePhone3a) }
+                if (!isPhone3a) {
+                    Phone3aLockScreen(
+                        onRecheck = {
+                            val detected = studioApp.glyphController.isHardwarePhone3a
+                            isPhone3a = detected
+                            if (detected) {
+                                studioApp.glyphController.init()
+                            }
+                        }
+                    )
+                } else {
+                    GlyphStudioRoot(app = studioApp)
+                }
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        studioApp.glyphController.resume()
+        if (studioApp.glyphController.isHardwarePhone3a) {
+            studioApp.glyphController.resume()
+        }
     }
 
     override fun onPause() {
-        // Stop active dynamic loops on pause and turn off LEDs unless Torch override is active.
-        val torchActive = studioApp.glyphController.torchEnabled.value
-        studioApp.stopActiveGenerators(clearHardware = false)
-        if (!torchActive) {
-            studioApp.glyphController.pause()
-        }
+        // Always stop sensors/games; keep LEDs/audio alive only when Torch or Glyph3A Quick Tile is active.
+        studioApp.pauseForegroundOnlyEngines()
         super.onPause()
     }
 
     override fun onDestroy() {
         if (isFinishing) {
-            studioApp.stopActiveGenerators(clearHardware = false)
-            studioApp.glyphController.destroy()
+            val keepAlive = studioApp.glyphController.torchEnabled.value || studioApp.isQuickTileActive()
+            if (!keepAlive) {
+                studioApp.composerEngine.release()
+                studioApp.stopActiveGenerators(clearHardware = true)
+                studioApp.glyphController.destroy()
+            } else {
+                studioApp.physicsEngine.stop(clearHardware = false)
+                studioApp.playEngine.stopAll(clearHardware = false)
+            }
         }
         super.onDestroy()
     }
@@ -140,8 +165,9 @@ private fun GlyphStudioRoot(app: GlyphStudioApp) {
             ) {
                 composable(StudioTab.DASHBOARD.route) { DashboardScreen(app) }
                 composable(StudioTab.EDITOR.route) { EditorScreen(app) }
-                composable(StudioTab.ANIMATOR.route) { AnimatorScreen(app) }
+                composable(StudioTab.COMPOSER.route) { ComposerScreen(app) }
                 composable(StudioTab.LAB.route) { LabScreen(app) }
+                composable(StudioTab.PLAY.route) { PlayScreen(app) }
                 composable(StudioTab.UTILITIES.route) { UtilitiesScreen(app) }
             }
         }
@@ -168,7 +194,7 @@ private fun NothingBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -185,14 +211,14 @@ private fun NothingBottomBar(
                         imageVector = tabIcon(tab),
                         contentDescription = tab.label,
                         tint = if (selected) GlyphWhite else TextMuted,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = tab.label.uppercase(),
                         fontFamily = FontFamily.Monospace,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 9.sp,
+                        fontSize = 8.sp,
                         letterSpacing = 0.5.sp,
                         color = if (selected) GlyphWhite else TextMuted,
                         maxLines = 1
@@ -213,7 +239,8 @@ private fun NothingBottomBar(
 private fun tabIcon(tab: StudioTab): ImageVector = when (tab) {
     StudioTab.DASHBOARD -> Icons.Outlined.Dashboard
     StudioTab.EDITOR -> Icons.Outlined.Brush
-    StudioTab.ANIMATOR -> Icons.Outlined.AutoAwesomeMotion
-    StudioTab.LAB -> Icons.Outlined.Science
+    StudioTab.COMPOSER -> Icons.Outlined.LibraryMusic
+    StudioTab.LAB -> Icons.Outlined.GraphicEq
+    StudioTab.PLAY -> Icons.Outlined.SportsEsports
     StudioTab.UTILITIES -> Icons.Outlined.Build
 }

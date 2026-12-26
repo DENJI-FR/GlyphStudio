@@ -91,22 +91,95 @@ enum class PhysicsMode(val label: String, val subtitle: String) {
 }
 
 /**
- * On-device microphone visualizer modes.
+ * Single live-recorded Glyph hit inside a ringtone/audio [ComposerSequence].
+ * Stores exact press timestamp, hold duration, channel index (`0..35`), and brightness (`0f..1f`).
+ */
+@Serializable
+data class ComposerHit(
+    val id: String = UUID.randomUUID().toString(),
+    val channelIndex: Int,
+    val startMs: Long,
+    val durationMs: Long,
+    val brightness: Float = 1f
+) {
+    val endMs: Long
+        get() = startMs + durationMs.coerceAtLeast(1L)
+}
+
+/**
+ * Audio-synced tap/drag-recorded Glyph sequence persisted in DataStore and exportable as JSON.
+ */
+@Serializable
+data class ComposerSequence(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val audioUri: String? = null,
+    val audioName: String = "No Audio Loaded",
+    val durationMs: Long = 10_000L,
+    val hits: List<ComposerHit> = emptyList(),
+    val createdAtMs: Long = System.currentTimeMillis()
+) {
+    fun normalized(): ComposerSequence = copy(
+        durationMs = durationMs.coerceAtLeast(1_000L),
+        hits = hits
+            .filter { it.channelIndex in 0 until GlyphMapping.CHANNEL_COUNT }
+            .map {
+                it.copy(
+                    startMs = it.startMs.coerceAtLeast(0L),
+                    durationMs = it.durationMs.coerceAtLeast(30L),
+                    brightness = it.brightness.coerceIn(0.05f, 1f)
+                )
+            }
+            .sortedBy { it.startMs }
+    )
+}
+
+/**
+ * Shareable JSON wrapper for ringtone/audio Composer sequences.
+ */
+@Serializable
+data class ComposerExportBundle(
+    val schemaVersion: Int = 1,
+    val device: String = "24111",
+    val sequences: List<ComposerSequence> = emptyList()
+)
+
+/**
+ * Quick Settings Tile (`Glyph3A`) mode toggled on single tap from the notification shade.
+ */
+enum class QuickTileMode(val label: String, val subtitleActive: String, val subtitleIdle: String) {
+    VISUALIZER("Pro Music Visualizer", "Visualizer LIVE", "Tap: Visualizer"),
+    TORCH("Glyph Torch", "Torch ON", "Tap: Torch"),
+    LAST_SEQUENCE("Last Recorded Sequence", "Sequence LIVE", "Tap: Sequence")
+}
+
+/**
+ * Audio capture source preference for the Pro FFT Music Visualizer.
+ */
+enum class VisualizerSource(val label: String) {
+    AUTO("Auto"),
+    OUTPUT_MIX("Output Mix"),
+    MIC("Mic")
+}
+
+/**
+ * Pro FFT Music Visualizer modes driven by Sub-Bass / Bass / Mids / Treble + Beat-Drop detection.
  */
 enum class VisualizerMode(val label: String, val subtitle: String) {
-    PULSE("Pulse", "Bass breathes the whole ring, highs sparkle B"),
-    WAVE("Wave", "Spectrum ripples clockwise across C → A → B"),
-    BEAT("Beat", "Sharp onset detector fires high-contrast flashes"),
-    GLOW("Glow", "Smooth Bass→C, Mid→A, Treble→B energy meters")
+    SPECTRUM_SPLIT("Spectrum Split", "Sub/Bass→C, Mids→A, Treble→B with peak caps"),
+    DROP_SHOCKWAVE("Drop Shockwave", "Beat drops blast waves outward from B through C & A"),
+    PEAK_METER("Peak Meter", "Dual-arc VU bars with smooth floating peak-hold"),
+    LIQUID_PULSE("Liquid Pulse", "Organic phase wave breathing with Sub-Bass energy")
 }
 
 /**
  * Top-level Studio navigation tabs.
  */
 enum class StudioTab(val route: String, val label: String) {
-    DASHBOARD("dashboard", "Dashboard"),
-    EDITOR("editor", "Editor"),
-    ANIMATOR("animator", "Animator"),
+    DASHBOARD("dashboard", "Home"),
+    EDITOR("editor", "Edit"),
+    COMPOSER("composer", "Comp"),
     LAB("lab", "Lab"),
-    UTILITIES("utilities", "Utilities")
+    PLAY("play", "Play"),
+    UTILITIES("utilities", "Util")
 }

@@ -4,10 +4,11 @@
     <!-- Official Nothing Glyph Interface permission -->
     <uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />
 
-    <!-- On-device audio visualizer (processed locally, never uploaded) -->
+    <!-- On-device audio visualizer (output mix session 0 + mic fallback, never uploaded) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <!-- Optional hardware features so app installs smoothly on any device for Simulator Mode -->
+    <!-- Optional hardware features -->
     <uses-feature
         android:name="android.hardware.sensor.accelerometer"
         android:required="false" />
@@ -43,12 +44,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Quick Settings Tile: one-tap toggle favorite Glyph preset or Torch -->
+        <!-- Quick Settings Tile ("Glyph3A"): one-tap toggle Visualizer / Torch / Last Recorded Sequence -->
         <service
-            android:name=".system.GlyphTileService"
+            android:name=".service.GlyphQuickTileService"
             android:exported="true"
             android:icon="@drawable/ic_glyph_tile"
-            android:label="@string/tile_label"
+            android:label="@string/quick_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

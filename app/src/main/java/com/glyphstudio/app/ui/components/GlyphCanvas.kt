@@ -52,12 +52,54 @@ fun GlyphRingCanvas(
     tiltIndicator: Pair<Float, Float>? = null,
     selectedSegment: Int? = null,
     onSegmentTap: ((Int) -> Unit)? = null,
-    onSegmentDrag: ((Int, Boolean) -> Unit)? = null
+    onSegmentDrag: ((Int, Boolean) -> Unit)? = null,
+    onSegmentPressStart: ((Int) -> Unit)? = null,
+    onSegmentPressMove: ((Int?, Int) -> Unit)? = null,
+    onSegmentPressEnd: ((Int) -> Unit)? = null
 ) {
     val currentOnTap by rememberUpdatedState(onSegmentTap)
     val currentOnDrag by rememberUpdatedState(onSegmentDrag)
+    val currentOnPressStart by rememberUpdatedState(onSegmentPressStart)
+    val currentOnPressMove by rememberUpdatedState(onSegmentPressMove)
+    val currentOnPressEnd by rememberUpdatedState(onSegmentPressEnd)
 
-    val gestureModifier = if (interactive && (onSegmentTap != null || onSegmentDrag != null)) {
+    val hasPressCallbacks = onSegmentPressStart != null || onSegmentPressMove != null || onSegmentPressEnd != null
+    val hasLegacyCallbacks = onSegmentTap != null || onSegmentDrag != null
+
+    val gestureModifier = if (interactive && hasPressCallbacks) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.toFloat()
+                val h = size.height.toFloat()
+                var activeSegment = hitTestSegment(down.position, w, h)
+                if (activeSegment != null) {
+                    currentOnPressStart?.invoke(activeSegment)
+                    down.consume()
+                }
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        activeSegment?.let { currentOnPressEnd?.invoke(it) }
+                        change.consume()
+                        break
+                    }
+                    val hovered = hitTestSegment(change.position, w, h)
+                    if (hovered != null && hovered != activeSegment) {
+                        val prev = activeSegment
+                        activeSegment = hovered
+                        currentOnPressMove?.invoke(prev, hovered)
+                    } else if (hovered == null && activeSegment != null) {
+                        // Finger slid off ring: release active hold cleanly.
+                        currentOnPressEnd?.invoke(activeSegment)
+                        activeSegment = null
+                    }
+                    change.consume()
+                }
+            }
+        }
+    } else if (interactive && hasLegacyCallbacks) {
         Modifier.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
