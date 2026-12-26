@@ -176,17 +176,22 @@ class PhysicsEngine(
 
     override fun onSensorChanged(event: SensorEvent?) {
         event ?: return
-        // On Android portrait phones, +X points right (screen right), +Y points up (screen up).
-        // Invert Y to align with Canvas screen coordinates (+Y down).
-        val rawX = -event.values[0]
+        // Rear-view (back Glyph) coordinate mapping for portrait Nothing Phone (3a):
+        // Android TYPE_GRAVITY / TYPE_ACCELEROMETER reports proper acceleration (+Y up when bottom is down,
+        // -X left when front-right / back-left edge is down).
+        // When looking at the BACK of the phone:
+        //   - Bottom down => values[1] > 0  => backY > 0 (+90°, bottom of ring)
+        //   - Top down    => values[1] < 0  => backY < 0 (270°, top of ring)
+        //   - Back-left down (front-right down)  => values[0] < 0 => backX < 0 (180°, left of ring)
+        //   - Back-right down (front-left down)  => values[0] > 0 => backX > 0 (0°, right of ring)
+        val rawX = event.values[0]
         val rawY = event.values[1]
         val mag = hypot(rawX, rawY)
         if (mag > 0.35f) {
             val nx = (rawX / mag).coerceIn(-1f, 1f)
             val ny = (rawY / mag).coerceIn(-1f, 1f)
-            // Light low-pass filter to eliminate sensor jitter.
-            gx = gx * 0.72f + nx * 0.28f
-            gy = gy * 0.72f + ny * 0.28f
+            gx = gx * 0.70f + nx * 0.30f
+            gy = gy * 0.70f + ny * 0.30f
             _tiltX.value = gx
             _tiltY.value = gy
         }
@@ -204,13 +209,15 @@ class PhysicsEngine(
         when (currentMode) {
             PhysicsMode.GRAVITY_ROLL -> {
                 val deltaRad = Math.toRadians((targetAngleDeg - ballAngle).toDouble())
-                val tangentialAccel = sin(deltaRad).toFloat() * 580f * tiltStrength
-                ballVel = (ballVel + tangentialAccel * dt) * exp(-2.4f * dt)
+                val tangentialAccel = sin(deltaRad).toFloat() * 620f * tiltStrength
+                ballVel = (ballVel + tangentialAccel * dt) * exp(-2.5f * dt)
                 ballAngle = GlyphMapping.normalizeAngle(ballAngle + ballVel * dt)
 
+                // Find real segment closest to ballAngle and render a tight smooth Gaussian glow.
+                // Using σ = 28° ensures the lowest real arc glows cleanly even across inter-arc gaps.
                 for (i in out.indices) {
                     val d = GlyphMapping.angularDistance(segmentAngles[i], ballAngle)
-                    out[i] = exp(-(d * d) / (2f * 13f * 13f)).coerceIn(0f, 1f)
+                    out[i] = exp(-(d * d) / (2f * 28f * 28f)).coerceIn(0f, 1f)
                 }
             }
 
@@ -219,11 +226,11 @@ class PhysicsEngine(
                 val spring = diff * 18f * tiltStrength
                 fluidVel = (fluidVel + spring * dt) * exp(-2.8f * dt)
                 fluidAngle = GlyphMapping.normalizeAngle(fluidAngle + fluidVel * dt)
-                val waveWidth = 58f + abs(fluidVel) * 0.14f
+                val waveWidth = 82f + abs(fluidVel) * 0.14f
                 for (i in out.indices) {
                     val d = GlyphMapping.angularDistance(segmentAngles[i], fluidAngle)
                     val level = (1f - d / waveWidth).coerceIn(0f, 1f)
-                    val shimmer = 0.88f + 0.12f * sin((System.currentTimeMillis() / 160.0) + i * 0.5).toFloat()
+                    val shimmer = 0.88f + 0.12f * sin((System.currentTimeMillis() / 160.0) + i * 0.45).toFloat()
                     out[i] = (level * level * shimmer).coerceIn(0f, 1f)
                 }
             }
@@ -237,7 +244,6 @@ class PhysicsEngine(
                     val gDiff = signedAngleDiff(goal, grain.angle)
                     grain.vel = (grain.vel + sin(Math.toRadians(gDiff.toDouble())).toFloat() * 500f * dt) *
                         exp(-3.6f * dt)
-                    // Micro-scatter if tilted rapidly
                     if (abs(diff) > 100f) {
                         grain.vel += (Random.nextFloat() - 0.5f) * 35f
                     }
@@ -245,8 +251,8 @@ class PhysicsEngine(
 
                     for (i in out.indices) {
                         val d = GlyphMapping.angularDistance(segmentAngles[i], grain.angle)
-                        if (d < 10f) {
-                            val contribution = grain.energy * (1f - d / 10f)
+                        if (d < 16f) {
+                            val contribution = grain.energy * (1f - d / 16f)
                             out[i] = (out[i] + contribution).coerceAtMost(1f)
                         }
                     }
@@ -256,34 +262,31 @@ class PhysicsEngine(
             PhysicsMode.PINBALL -> {
                 val deltaRad = Math.toRadians((targetAngleDeg - ballAngle).toDouble())
                 ballVel += sin(deltaRad).toFloat() * 340f * dt
-                // Keep energetic pinball momentum around the ring
                 if (abs(ballVel) < 120f) {
                     ballVel += if (ballVel >= 0f) 180f * dt else -180f * dt
                 }
                 ballVel = ballVel.coerceIn(-460f, 460f)
                 ballAngle = GlyphMapping.normalizeAngle(ballAngle + ballVel * dt)
 
-                // Decay previous trails for sparks
                 for (i in trailBuffer.indices) {
                     trailBuffer[i] *= exp(-6.5f * dt)
                 }
 
-                // Bounce off the bottom B/C gap (around 129°) for authentic bumper feel
-                val bumperDist = GlyphMapping.angularDistance(ballAngle, 129f)
-                if (bumperDist < 6f) {
-                    ballVel = -ballVel * 1.05f
-                    ballAngle = if (signedAngleDiff(ballAngle, 129f) >= 0f) 136f else 122f
-                    // Bumper flash on nearby segments
+                // Bounce off the real Phone (3a) bottom gap center (~77° between A11 at 34° and B1 at 120°).
+                val bumperDist = GlyphMapping.angularDistance(ballAngle, 77f)
+                if (bumperDist < 8f) {
+                    ballVel = -ballVel * 1.04f
+                    ballAngle = if (signedAngleDiff(ballAngle, 77f) >= 0f) 86f else 68f
                     for (i in trailBuffer.indices) {
-                        if (GlyphMapping.angularDistance(segmentAngles[i], 129f) < 18f) {
-                            trailBuffer[i] = 1f
+                        if (GlyphMapping.angularDistance(segmentAngles[i], 77f) < 52f) {
+                            trailBuffer[i] = maxOf(trailBuffer[i], 0.9f)
                         }
                     }
                 }
 
                 for (i in out.indices) {
                     val d = GlyphMapping.angularDistance(segmentAngles[i], ballAngle)
-                    val ballGlow = exp(-(d * d) / (2f * 9f * 9f))
+                    val ballGlow = exp(-(d * d) / (2f * 14f * 14f))
                     trailBuffer[i] = maxOf(trailBuffer[i], ballGlow)
                     out[i] = trailBuffer[i].coerceIn(0f, 1f)
                 }

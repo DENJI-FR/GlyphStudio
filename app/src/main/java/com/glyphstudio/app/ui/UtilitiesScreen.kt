@@ -91,8 +91,8 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         item {
             Row(
@@ -100,14 +100,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "UTILITIES", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text = "BATTERY, FOCUS TIMER, TILE & WIDGET",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                }
+                Text(text = "Utilities", style = MaterialTheme.typography.headlineSmall)
                 ResetSettingsButton(
                     compact = true,
                     onClick = { showResetDialog = true }
@@ -115,22 +108,20 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
             }
         }
 
-        // Compact live ring preview
+        // Open-space live ring preview
         item {
-            FrostedCard(padding = 14.dp) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 48.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    GlyphRingCanvas(
-                        frame = liveFrame,
-                        masterBrightness = masterBrightness,
-                        showCameraModule = true,
-                        showArcGuides = true
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 64.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                GlyphRingCanvas(
+                    frame = liveFrame,
+                    masterBrightness = masterBrightness,
+                    showCameraModule = true,
+                    showArcGuides = false
+                )
             }
         }
 

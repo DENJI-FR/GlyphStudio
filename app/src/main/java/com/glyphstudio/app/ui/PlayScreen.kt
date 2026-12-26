@@ -47,6 +47,7 @@ import com.glyphstudio.app.data.PhysicsMode
 import com.glyphstudio.app.engine.ReactionPhase
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.MinimalTabRow
 import com.glyphstudio.app.ui.components.ResetConfirmDialog
 import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
@@ -120,8 +121,8 @@ fun PlayScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         item {
             Row(
@@ -129,14 +130,7 @@ fun PlayScreen(app: GlyphStudioApp) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "PLAY", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text = "GAMES, PHYSICS, MORSE & METRONOME",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                }
+                Text(text = "Play", style = MaterialTheme.typography.headlineSmall)
                 ResetSettingsButton(
                     compact = true,
                     onClick = { showResetDialog = true }
@@ -144,44 +138,35 @@ fun PlayScreen(app: GlyphStudioApp) {
             }
         }
 
-        // Sub-mode switcher
+        // Minimal underline mode switcher
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf("React", "Physics", "Morse", "BPM").forEachIndexed { idx, label ->
-                    StudioChip(
-                        label = label,
-                        selected = section == idx,
-                        onClick = {
-                            section = idx
-                            app.physicsEngine.stop(clearHardware = false)
-                            app.playEngine.stopAll(clearHardware = false)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+            MinimalTabRow(
+                tabs = listOf("React", "Physics", "Morse", "BPM"),
+                selectedIndex = section,
+                onSelect = { idx ->
+                    section = idx
+                    app.physicsEngine.stop(clearHardware = false)
+                    app.playEngine.stopAll(clearHardware = false)
+                },
+                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+            )
         }
 
-        // Shared live ring preview
+        // Open-space live ring preview
         item {
-            FrostedCard(padding = 14.dp) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 34.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    GlyphRingCanvas(
-                        frame = liveFrame,
-                        masterBrightness = masterBrightness,
-                        showCameraModule = true,
-                        showArcGuides = true,
-                        tiltIndicator = if (section == 1) tiltX to tiltY else null
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 42.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                GlyphRingCanvas(
+                    frame = liveFrame,
+                    masterBrightness = masterBrightness,
+                    showCameraModule = true,
+                    showArcGuides = false,
+                    tiltIndicator = if (section == 1) tiltX to tiltY else null
+                )
             }
         }
 

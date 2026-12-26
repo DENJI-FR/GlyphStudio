@@ -56,6 +56,7 @@ import com.glyphstudio.app.data.VisualizerMode
 import com.glyphstudio.app.data.VisualizerSource
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.MinimalTabRow
 import com.glyphstudio.app.ui.components.ResetConfirmDialog
 import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
@@ -140,8 +141,8 @@ fun LabScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         item {
             Row(
@@ -149,30 +150,15 @@ fun LabScreen(app: GlyphStudioApp) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "PRO LAB", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text = "4-BAND FFT VISUALIZER & PHYSICS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                }
+                Text(text = "Lab", style = MaterialTheme.typography.headlineSmall)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (selectedSection == 0 && audioRunning) {
                         Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(SurfaceElevated)
-                                .border(
-                                    1.dp,
-                                    if (beatDrop > 0.35f) NothingRed else HairlineBorder,
-                                    RoundedCornerShape(50)
-                                )
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(end = 4.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -182,11 +168,10 @@ fun LabScreen(app: GlyphStudioApp) {
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (beatDrop > 0.35f) "DROP" else activeSource,
+                                text = if (beatDrop > 0.35f) "Drop" else activeSource.lowercase().replaceFirstChar { it.uppercase() },
                                 fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                color = if (beatDrop > 0.35f) NothingRed else TextPrimary
+                                fontSize = 10.sp,
+                                color = if (beatDrop > 0.35f) NothingRed else TextSecondary
                             )
                         }
                     }
@@ -198,77 +183,51 @@ fun LabScreen(app: GlyphStudioApp) {
             }
         }
 
-        // Section Switcher
+        // Minimal underline section switcher
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                StudioChip(
-                    label = "Pro Visualizer",
-                    selected = selectedSection == 0,
-                    onClick = {
-                        selectedSection = 0
+            MinimalTabRow(
+                tabs = listOf("Visualizer", "Physics"),
+                selectedIndex = selectedSection,
+                onSelect = { idx ->
+                    selectedSection = idx
+                    if (idx == 0) {
                         app.physicsEngine.stop(clearHardware = false)
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                StudioChip(
-                    label = "Physics Lab",
-                    selected = selectedSection == 1,
-                    onClick = {
-                        selectedSection = 1
+                    } else {
                         app.audioVisualizerEngine.stop(clearHardware = false)
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+                    }
+                },
+                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+            )
         }
 
-        // Live Ring Preview
+        // Open-space live ring preview
         item {
-            FrostedCard(
-                padding = 14.dp,
-                borderColor = if (selectedSection == 0 && beatDrop > 0.4f) {
-                    NothingRed.copy(alpha = 0.8f)
-                } else {
-                    HairlineBorder
-                }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = if (selectedSection == 0) {
-                            if (audioRunning) "LIVE ($activeSource): ${audioMode.label.uppercase()}" else "VISUALIZER IDLE"
-                        } else {
-                            if (physicsRunning) "SIMULATING: ${physicsMode.label.uppercase()}" else "PHYSICS IDLE"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (physicsRunning || audioRunning) NothingRed else TextSecondary
-                    )
-                    if (selectedSection == 1) {
-                        Text(
-                            text = "G(${"%.2f".format(tiltX)}, ${"%.2f".format(tiltY)})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextPrimary
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
+                        .padding(horizontal = 36.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     GlyphRingCanvas(
                         frame = liveFrame,
                         masterBrightness = masterBrightness,
                         showCameraModule = true,
-                        showArcGuides = true,
+                        showArcGuides = false,
                         tiltIndicator = if (selectedSection == 1) tiltX to tiltY else null
+                    )
+                }
+                if (selectedSection == 1) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "x ${"%.2f".format(tiltX)}   y ${"%.2f".format(tiltY)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextMuted
                     )
                 }
             }

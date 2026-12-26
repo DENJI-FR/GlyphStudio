@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -41,32 +43,50 @@ import com.glyphstudio.app.glyph.GlyphConnectionState
 import com.glyphstudio.app.ui.theme.ConnectedGreen
 import com.glyphstudio.app.ui.theme.GlyphWhite
 import com.glyphstudio.app.ui.theme.HairlineBorder
+import com.glyphstudio.app.ui.theme.HairlineSubtle
 import com.glyphstudio.app.ui.theme.NothingRed
 import com.glyphstudio.app.ui.theme.SimulatorAmber
 import com.glyphstudio.app.ui.theme.SurfaceElevated
-import com.glyphstudio.app.ui.theme.SurfaceFrosted
+import com.glyphstudio.app.ui.theme.TextMuted
 import com.glyphstudio.app.ui.theme.TextPrimary
 import com.glyphstudio.app.ui.theme.TextSecondary
 import com.glyphstudio.app.ui.theme.VoidBlack
 
+/**
+ * Flat, calm AMOLED section container replacing heavy rounded card boxes.
+ * Uses pure black ground with subtle hairline separation — authentic Nothing OS minimalism.
+ */
 @Composable
 fun FrostedCard(
     modifier: Modifier = Modifier,
-    padding: Dp = 16.dp,
-    borderColor: Color = HairlineBorder,
-    backgroundColor: Color = SurfaceFrosted,
+    padding: Dp = 0.dp,
+    borderColor: Color = Color.Transparent,
+    backgroundColor: Color = Color.Transparent,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = backgroundColor,
-        border = BorderStroke(1.dp, borderColor)
-    ) {
-        Column(
-            modifier = Modifier.padding(padding),
-            content = content
-        )
+    val isBoxed = borderColor != Color.Transparent || backgroundColor != Color.Transparent
+    if (isBoxed) {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = if (backgroundColor == Color.Transparent) VoidBlack else backgroundColor,
+            border = BorderStroke(1.dp, if (borderColor == Color.Transparent) HairlineSubtle else borderColor)
+        ) {
+            Column(
+                modifier = Modifier.padding(if (padding == 0.dp) 14.dp else padding),
+                content = content
+            )
+        }
+    } else {
+        Column(modifier = modifier.fillMaxWidth()) {
+            HorizontalDivider(color = HairlineSubtle, thickness = 1.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 14.dp, horizontal = 2.dp),
+                content = content
+            )
+        }
     }
 }
 
@@ -81,27 +101,26 @@ fun ConnectionStatusPill(
         is GlyphConnectionState.Simulator -> SimulatorAmber
     }
     Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(SurfaceElevated)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(50))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier = modifier.padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(7.dp)
+                .size(6.dp)
                 .clip(CircleShape)
                 .background(dotColor)
         )
-        Spacer(modifier = Modifier.width(7.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = state.label.uppercase(),
-            color = TextPrimary,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            letterSpacing = 0.8.sp
+            text = when (state) {
+                GlyphConnectionState.Connected -> "Connected"
+                GlyphConnectionState.Connecting -> "Connecting"
+                is GlyphConnectionState.Simulator -> "Simulator"
+            },
+            color = TextSecondary,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp
         )
     }
 }
@@ -121,22 +140,22 @@ fun SectionHeader(
             if (accentRed) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(5.dp)
                         .clip(CircleShape)
                         .background(NothingRed)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
             }
             Text(
                 text = title.uppercase(),
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
             )
         }
         if (trailing != null) {
             Text(
-                text = trailing.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
+                text = trailing,
+                style = MaterialTheme.typography.labelMedium,
                 color = TextSecondary
             )
         }
@@ -151,30 +170,73 @@ fun StudioChip(
     modifier: Modifier = Modifier,
     accentColor: Color = GlyphWhite,
     selectedTextColor: Color = VoidBlack,
-    padding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+    padding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (selected) accentColor else SurfaceElevated)
             .border(
                 width = 1.dp,
                 color = if (selected) accentColor else HairlineBorder,
-                shape = RoundedCornerShape(50)
+                shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
             .padding(padding),
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = label.uppercase(),
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            letterSpacing = 0.7.sp,
+            text = label,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontSize = 12.sp,
             color = if (selected) selectedTextColor else TextSecondary,
             maxLines = 1
         )
+    }
+}
+
+/**
+ * Clean underline tab switcher replacing noisy nested pill rows.
+ */
+@Composable
+fun MinimalTabRow(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        tabs.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Column(
+                modifier = Modifier
+                    .clickable { onSelect(idx) }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = label,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = 13.sp,
+                    color = if (selected) TextPrimary else TextMuted,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .width(if (selected) 20.dp else 0.dp)
+                        .height(1.5.dp)
+                        .background(if (selected) NothingRed else Color.Transparent)
+                )
+            }
+        }
     }
 }
 
@@ -211,38 +273,35 @@ fun StudioActionButton(
     enabled: Boolean = true
 ) {
     val bg = when {
-        !enabled -> SurfaceFrosted
-        danger -> Color(0xFF2B0A0C)
+        !enabled -> Color.Transparent
         primary -> GlyphWhite
         else -> SurfaceElevated
     }
     val border = when {
-        !enabled -> HairlineBorder
-        danger -> NothingRed.copy(alpha = 0.75f)
+        !enabled -> HairlineSubtle
         primary -> GlyphWhite
         else -> HairlineBorder
     }
     val fg = when {
-        !enabled -> TextSecondary.copy(alpha = 0.45f)
-        danger -> NothingRed
+        !enabled -> TextMuted
         primary -> VoidBlack
+        danger -> NothingRed
         else -> TextPrimary
     }
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(14.dp))
+            .border(1.dp, border, RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = label.uppercase(),
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
-            letterSpacing = 0.8.sp,
+            text = label,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
             color = fg,
             maxLines = 1
         )
@@ -257,30 +316,23 @@ fun ResetSettingsButton(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(SurfaceElevated)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(50))
+            .clip(CircleShape)
             .clickable(onClick = onClick)
-            .padding(
-                horizontal = if (compact) 9.dp else 11.dp,
-                vertical = if (compact) 6.dp else 7.dp
-            ),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = Icons.Outlined.RestartAlt,
             contentDescription = "Reset to original settings",
-            tint = TextSecondary,
-            modifier = Modifier.size(14.dp)
+            tint = TextMuted,
+            modifier = Modifier.size(18.dp)
         )
         if (!compact) {
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = "RESET",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 9.sp,
-                letterSpacing = 0.7.sp,
+                text = "Reset",
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
                 color = TextSecondary,
                 maxLines = 1
             )
@@ -298,12 +350,13 @@ fun ResetConfirmDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SurfaceElevated,
+        shape = RoundedCornerShape(16.dp),
         title = {
             Text(
-                text = "RESET ${tabName.uppercase()}?",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
+                text = "Reset $tabName?",
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 17.sp,
                 color = TextPrimary
             )
         },
@@ -317,19 +370,19 @@ fun ResetConfirmDialog(
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(
-                    text = "RESET",
+                    text = "Reset",
                     color = NothingRed,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium
                 )
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = "CANCEL",
+                    text = "Cancel",
                     color = TextSecondary,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = FontFamily.SansSerif
                 )
             }
         }

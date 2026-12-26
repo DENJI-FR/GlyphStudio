@@ -182,7 +182,7 @@ private fun NothingBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SurfaceObsidian)
+            .background(VoidBlack)
             .navigationBarsPadding()
     ) {
         Box(
@@ -194,7 +194,7 @@ private fun NothingBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -204,7 +204,7 @@ private fun NothingBottomBar(
                     modifier = Modifier
                         .weight(1f)
                         .clickable { onSelect(tab) }
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
@@ -213,22 +213,21 @@ private fun NothingBottomBar(
                         tint = if (selected) GlyphWhite else TextMuted,
                         modifier = Modifier.size(19.dp)
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = tab.label.uppercase(),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 8.sp,
-                        letterSpacing = 0.5.sp,
+                        text = tab.label,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                        fontSize = 10.sp,
                         color = if (selected) GlyphWhite else TextMuted,
                         maxLines = 1
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
-                            .size(4.dp)
+                            .size(3.dp)
                             .clip(CircleShape)
-                            .background(if (selected) NothingRed else SurfaceObsidian)
+                            .background(if (selected) NothingRed else VoidBlack)
                     )
                 }
             }

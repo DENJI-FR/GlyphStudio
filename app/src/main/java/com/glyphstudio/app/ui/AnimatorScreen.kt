@@ -153,22 +153,24 @@ fun AnimatorScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         // Header
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "ANIMATOR", style = MaterialTheme.typography.headlineSmall)
+                    Text(text = "Animator", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "${selectedAnim.name.uppercase()} • ${selectedAnim.frames.size} FRAMES",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NothingRed
+                        text = "${selectedAnim.name} · ${selectedAnim.frames.size} frames",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
                     )
                 }
                 Row(

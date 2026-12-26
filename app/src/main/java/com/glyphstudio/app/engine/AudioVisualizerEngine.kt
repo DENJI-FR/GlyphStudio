@@ -368,12 +368,12 @@ class AudioVisualizerEngine(
                 for (i in GlyphMapping.A_RANGE) out[i] = b.mids * 0.55f
                 for (i in GlyphMapping.B_RANGE) out[i] = max(b.treble * 0.85f, b.dropIntensity)
 
-                // Expanding shockwave blasting outward from bottom Strip B (center angle ~96°)
+                // Expanding shockwave blasting outward from real Strip B (center angle ~138°).
                 if (shockwaveProgress <= 1.2f) {
                     val frontDistDeg = shockwaveProgress * 185f
                     val strength = (1f - shockwaveProgress / 1.2f).coerceIn(0f, 1f)
                     for (seg in GlyphMapping.segments) {
-                        val angDist = GlyphMapping.angularDistance(seg.centerAngleDeg, 96f)
+                        val angDist = GlyphMapping.angularDistance(seg.centerAngleDeg, 138f)
                         val wave = exp(-((angDist - frontDistDeg) * (angDist - frontDistDeg)) / (2f * 20f * 20f))
                         out[seg.index] = max(out[seg.index], wave * strength)
                     }

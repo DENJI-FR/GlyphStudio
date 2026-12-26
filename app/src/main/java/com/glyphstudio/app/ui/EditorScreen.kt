@@ -171,25 +171,27 @@ fun EditorScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         // Header + Live Hardware Sync switch + Reset
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "SEGMENT EDITOR", style = MaterialTheme.typography.headlineSmall)
+                    Text(text = "Editor", style = MaterialTheme.typography.headlineSmall)
                     val segInfo = selectedSegment?.let {
-                        "${GlyphMapping.labelOf(it)} (CH $it) • ${(canvasFrame[it] * 100).roundToInt()}%"
-                    } ?: "TAP OR DRAG ACROSS 36 SEGMENTS"
+                        "${GlyphMapping.labelOf(it)} · CH $it · ${(canvasFrame[it] * 100).roundToInt()}%"
+                    } ?: "Tap or drag segments"
                     Text(
                         text = segInfo,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selectedSegment != null) NothingRed else TextSecondary
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selectedSegment != null) TextPrimary else TextMuted
                     )
                 }
 
@@ -198,8 +200,8 @@ fun EditorScreen(app: GlyphStudioApp) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "SYNC",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Sync",
+                        style = MaterialTheme.typography.bodySmall,
                         color = if (liveSync) TextPrimary else TextMuted
                     )
                     Switch(
@@ -226,28 +228,25 @@ fun EditorScreen(app: GlyphStudioApp) {
             }
         }
 
-        // Main Interactive 36-Segment Canvas
+        // Main Interactive 36-Segment Canvas (floating cleanly on AMOLED black)
         item(key = "editor_canvas") {
-            FrostedCard(padding = 14.dp) {
-                // Force redraw cleanly via revision read
-                val displayFrame = remember(canvasRevision) { canvasFrame }
-                GlyphRingCanvas(
-                    frame = displayFrame,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    masterBrightness = masterBrightness,
-                    interactive = true,
-                    showCameraModule = true,
-                    showLabels = true,
-                    showArcGuides = true,
-                    selectedSegment = selectedSegment,
-                    onSegmentTap = { idx -> applyAtSegment(idx, isTap = true, pushUndo = true) },
-                    onSegmentDrag = { idx, isFirstDragSample ->
-                        applyAtSegment(idx, isTap = false, pushUndo = isFirstDragSample)
-                    }
-                )
-            }
+            val displayFrame = remember(canvasRevision) { canvasFrame }
+            GlyphRingCanvas(
+                frame = displayFrame,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                masterBrightness = masterBrightness,
+                interactive = true,
+                showCameraModule = true,
+                showLabels = true,
+                showArcGuides = false,
+                selectedSegment = selectedSegment,
+                onSegmentTap = { idx -> applyAtSegment(idx, isTap = true, pushUndo = true) },
+                onSegmentDrag = { idx, isFirstDragSample ->
+                    applyAtSegment(idx, isTap = false, pushUndo = isFirstDragSample)
+                }
+            )
         }
 
         // Tool Palette + Undo/Redo + Mirror

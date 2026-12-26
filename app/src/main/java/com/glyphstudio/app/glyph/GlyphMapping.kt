@@ -9,14 +9,14 @@ import kotlin.math.sin
  * Zones on the Nothing Phone (3a) / (3a) Pro Glyph Interface (36 channels).
  */
 enum class GlyphArc(val shortLabel: String, val displayName: String, val range: IntRange) {
-    C("C", "Arc C (Left/Top)", GlyphMapping.C_RANGE),
+    C("C", "Arc C (Top-Left)", GlyphMapping.C_RANGE),
     A("A", "Arc A (Right)", GlyphMapping.A_RANGE),
-    B("B", "Strip B (Bottom)", GlyphMapping.B_RANGE)
+    B("B", "Strip B (Bottom-Left)", GlyphMapping.B_RANGE)
 }
 
 /**
  * Physical arc descriptor for rendering a single curved LED segment on the Phone (3a) ring.
- * Angles follow Compose/Android Canvas coordinates: 0° = 3 o'clock, 90° = 6 o'clock, clockwise positive.
+ * Angles follow Canvas rear-view coordinates: 0° = 3 o'clock (right), 90° = 6 o'clock (bottom), clockwise positive.
  */
 data class GlyphSegmentSpec(
     val index: Int,
@@ -30,12 +30,12 @@ data class GlyphSegmentSpec(
 }
 
 /**
- * Exact 36-channel mapping and angular geometry for Nothing Phone (3a) / (3a) Pro (model 24111).
+ * Exact 36-channel mapping and rear-view angular geometry for Nothing Phone (3a) / (3a) Pro (model 24111).
  *
- * Official Nothing Glyph Developer Kit mapping (`Glyph.Code_24111`):
- * - C1–C20 → indices  0..19 (C1 bottom-left, C20 top-right)
- * - A1–A11 → indices 20..30 (A1 top-right, A11 bottom-right)
- * - B1–B5  → indices 31..35 (B1 bottom-right, B5 bottom-left / top-left of B)
+ * Official Nothing Glyph Developer Kit mapping (`Glyph.Code_24111`) and rear diagram:
+ * - Arc C (`C1–C20`, indices  0..19): upper-left curved arc, `C1` bottom-left → `C20` top-right
+ * - Arc A (`A1–A11`, indices 20..30): right curved arc,      `A1` top → `A11` bottom
+ * - Strip B (`B1–B5`, indices 31..35): bottom-left arc,       `B1` bottom-right → `B5` top-left
  */
 object GlyphMapping {
     const val CHANNEL_COUNT = 36
@@ -48,9 +48,20 @@ object GlyphMapping {
     val B_RANGE: IntRange = Glyph.Code_24111.B_1..Glyph.Code_24111.B_5  // 31..35
 
     /**
+     * Rear-view physical arc spans around the circular Phone (3a) camera visor,
+     * matching Nothing's official hardware diagram while giving generous segment spacing:
+     *   C (190° → 250°, 60° sweep)  | top gap    | A (332° → 34°, 62° sweep)
+     *   | bottom gap (34° → 120°)   | B (120° → 156°, 36° sweep) | left gap (156° → 190°)
+     */
+    const val ARC_C_START_DEG = 190f
+    const val ARC_C_SWEEP_DEG = 60f
+    const val ARC_A_START_DEG = 332f
+    const val ARC_A_SWEEP_DEG = 62f
+    const val ARC_B_START_DEG = 120f
+    const val ARC_B_SWEEP_DEG = 36f
+
+    /**
      * Exact segment geometry ordered by SDK channel index `0..35`.
-     * Clockwise around the horizontal camera bar:
-     *   C1 (138°) → C20 (306°) | gap | A1 (324°) → A11 (54°) | gap | B1 (72°) → B5 (120°) | gap
      */
     val segments: List<GlyphSegmentSpec> = buildList {
         addArcSegments(
@@ -58,38 +69,37 @@ object GlyphMapping {
             prefix = "C",
             firstSdkIndex = Glyph.Code_24111.C_1,
             count = 20,
-            arcStartDeg = 138f,
-            arcTotalSweepDeg = 168f,
-            gapDeg = 1.4f
+            arcStartDeg = ARC_C_START_DEG,
+            arcTotalSweepDeg = ARC_C_SWEEP_DEG,
+            gapDeg = 0.55f
         )
         addArcSegments(
             arc = GlyphArc.A,
             prefix = "A",
             firstSdkIndex = Glyph.Code_24111.A_1,
             count = 11,
-            arcStartDeg = 324f,
-            arcTotalSweepDeg = 90f,
-            gapDeg = 1.5f
+            arcStartDeg = ARC_A_START_DEG,
+            arcTotalSweepDeg = ARC_A_SWEEP_DEG,
+            gapDeg = 0.9f
         )
         addArcSegments(
             arc = GlyphArc.B,
             prefix = "B",
             firstSdkIndex = Glyph.Code_24111.B_1,
             count = 5,
-            arcStartDeg = 72f,
-            arcTotalSweepDeg = 48f,
-            gapDeg = 2.0f
+            arcStartDeg = ARC_B_START_DEG,
+            arcTotalSweepDeg = ARC_B_SWEEP_DEG,
+            gapDeg = 1.2f
         )
     }.sortedBy { it.index }
 
     /**
-     * Clockwise traversal order around the entire ring (convenient for waves, comets, physics).
-     * Because C(0..19) → A(20..30) → B(31..35) runs continuously clockwise, indices match directly.
+     * Clockwise traversal order around the ring (C → A → B).
      */
     val clockwiseOrder: IntArray = IntArray(CHANNEL_COUNT) { it }
 
     /**
-     * Precomputed left↔right mirror partner for every segment across the vertical centerline.
+     * Precomputed left↔right mirror partner across the vertical centerline.
      */
     val mirrorIndex: IntArray = IntArray(CHANNEL_COUNT) { i ->
         val angle = segments[i].centerAngleDeg
@@ -106,25 +116,21 @@ object GlyphMapping {
     fun labelOf(index: Int): String = segments[index.coerceIn(0, CHANNEL_COUNT - 1)].label
 
     /**
-     * Finds the segment whose arc spans [angleDeg], allowing a generous [toleranceDeg] margin.
+     * Finds the segment whose arc spans [angleDeg], allowing a generous [toleranceDeg] margin
+     * for effortless single-tap and drag painting on the real Phone (3a) layout.
      */
-    fun findSegmentAtAngle(angleDeg: Float, toleranceDeg: Float = 4.5f): Int? {
+    fun findSegmentAtAngle(angleDeg: Float, toleranceDeg: Float = 5.5f): Int? {
         val norm = normalizeAngle(angleDeg)
-        // Exact hit inside arc bounds first.
         for (seg in segments) {
             if (isAngleWithinArc(norm, seg.startAngleDeg, seg.sweepAngleDeg)) {
                 return seg.index
             }
         }
-        // Fallback to nearest segment within tolerance (smooth dragging across tiny inter-segment gaps).
         val nearest = segments.minByOrNull { angularDistance(it.centerAngleDeg, norm) } ?: return null
         val maxDist = nearest.sweepAngleDeg * 0.5f + toleranceDeg
         return if (angularDistance(nearest.centerAngleDeg, norm) <= maxDist) nearest.index else null
     }
 
-    /**
-     * Returns unit-circle (x, y) vector pointing to segment center (useful for physics gravity projection).
-     */
     fun segmentUnitVector(index: Int): Pair<Float, Float> {
         val rad = Math.toRadians(segments[index.coerceIn(0, CHANNEL_COUNT - 1)].centerAngleDeg.toDouble())
         return cos(rad).toFloat() to sin(rad).toFloat()

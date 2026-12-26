@@ -78,6 +78,7 @@ import com.glyphstudio.app.GlyphStudioApp
 import com.glyphstudio.app.data.ComposerHit
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.MinimalTabRow
 import com.glyphstudio.app.ui.components.ResetConfirmDialog
 import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
@@ -106,38 +107,26 @@ private data class SystemRingtoneItem(val title: String, val uri: Uri)
  */
 @Composable
 fun ComposerScreen(app: GlyphStudioApp) {
-    var section by remember { mutableIntStateOf(0) } // 0 = Ringtone Sequencer, 1 = Frame Animator
+    var section by remember { mutableIntStateOf(0) } // 0 = Sequencer, 1 = Frames
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StudioChip(
-                label = "Ringtone Sequencer",
-                selected = section == 0,
-                onClick = {
-                    section = 0
+        MinimalTabRow(
+            tabs = listOf("Sequencer", "Frames"),
+            selectedIndex = section,
+            onSelect = { idx ->
+                section = idx
+                if (idx == 0) {
                     app.playbackEngine.stop(clearHardware = false)
-                },
-                modifier = Modifier.weight(1.25f)
-            )
-            StudioChip(
-                label = "Frame Animator",
-                selected = section == 1,
-                onClick = {
-                    section = 1
+                } else {
                     app.composerEngine.pause()
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
+                }
+            },
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp)
+        )
 
         if (section == 0) {
             RingtoneSequencerContent(app = app)
@@ -208,22 +197,24 @@ private fun RingtoneSequencerContent(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         // Header + Status
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "COMPOSER", style = MaterialTheme.typography.headlineSmall)
+                    Text(text = "Composer", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = statusMessage ?: "IMPORT AUDIO • LIVE TAP-TO-RECORD",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isRecording) NothingRed else TextSecondary,
+                        text = statusMessage ?: "Tap or drag pixels to record",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isRecording) NothingRed else TextMuted,
                         maxLines = 1
                     )
                 }
