@@ -35,7 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,11 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glyphstudio.app.GlyphStudioApp
+import com.glyphstudio.app.data.AnimationStore
 import com.glyphstudio.app.glyph.GlyphConnectionState
 import com.glyphstudio.app.glyph.GlyphMapping
 import com.glyphstudio.app.ui.components.ConnectionStatusPill
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.ResetConfirmDialog
+import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
 import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioSlider
@@ -84,6 +90,7 @@ fun DashboardScreen(app: GlyphStudioApp) {
     val isPlaying by app.playbackEngine.isPlaying.collectAsState()
 
     val litCount = liveFrame.count { it > 0.02f }
+    var showResetDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -99,7 +106,7 @@ fun DashboardScreen(app: GlyphStudioApp) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "GLYPHSTUDIO",
                         style = MaterialTheme.typography.headlineSmall
@@ -110,7 +117,16 @@ fun DashboardScreen(app: GlyphStudioApp) {
                         color = TextSecondary
                     )
                 }
-                ConnectionStatusPill(state = connectionState)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ConnectionStatusPill(state = connectionState)
+                    ResetSettingsButton(
+                        compact = true,
+                        onClick = { showResetDialog = true }
+                    )
+                }
             }
         }
 
@@ -379,6 +395,23 @@ fun DashboardScreen(app: GlyphStudioApp) {
                 )
             }
         }
+    }
+
+    if (showResetDialog) {
+        ResetConfirmDialog(
+            tabName = "Home",
+            summary = "Stops active effects, turns off Torch and all 36 LEDs, and resets Master Brightness back to 85%.",
+            onConfirm = {
+                app.stopActiveGenerators(clearHardware = true)
+                app.glyphController.setMasterBrightness(AnimationStore.DEFAULT_MASTER_BRIGHTNESS)
+                scope.launch {
+                    app.animationStore.setMasterBrightness(AnimationStore.DEFAULT_MASTER_BRIGHTNESS)
+                }
+                showResetDialog = false
+                Toast.makeText(context, "Home reset to original settings", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetDialog = false }
+        )
     }
 }
 

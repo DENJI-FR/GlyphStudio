@@ -1,5 +1,6 @@
 package com.glyphstudio.app.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,8 @@ import com.glyphstudio.app.data.PhysicsMode
 import com.glyphstudio.app.engine.ReactionPhase
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.ResetConfirmDialog
+import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
 import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioChip
@@ -70,8 +74,10 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun PlayScreen(app: GlyphStudioApp) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var section by remember { mutableIntStateOf(0) } // 0=Reaction, 1=Physics, 2=Morse, 3=Metronome
+    var showResetDialog by remember { mutableStateOf(false) }
 
     val liveFrame by app.glyphController.frame.collectAsState()
     val masterBrightness by app.glyphController.masterBrightness.collectAsState()
@@ -118,12 +124,22 @@ fun PlayScreen(app: GlyphStudioApp) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Column {
-                Text(text = "PLAY", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    text = "GAMES, PHYSICS, MORSE & METRONOME",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "PLAY", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = "GAMES, PHYSICS, MORSE & METRONOME",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+                ResetSettingsButton(
+                    compact = true,
+                    onClick = { showResetDialog = true }
                 )
             }
         }
@@ -544,5 +560,24 @@ fun PlayScreen(app: GlyphStudioApp) {
                 }
             }
         }
+    }
+
+    if (showResetDialog) {
+        ResetConfirmDialog(
+            tabName = "Play",
+            summary = "Stops all Play loops, clears Reaction Speed personal best, resets Physics to Gravity Roll, Morse to \"HELLO 3A\" (14 WPM, Loop OFF), and Metronome to 120 BPM (4/4).",
+            onConfirm = {
+                isNewRecord = false
+                morseText = "HELLO 3A"
+                app.playEngine.resetToDefaults()
+                app.physicsEngine.resetToDefaults()
+                scope.launch {
+                    app.animationStore.clearReactionBestMs()
+                }
+                showResetDialog = false
+                Toast.makeText(context, "Play reset to original settings", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetDialog = false }
+        )
     }
 }

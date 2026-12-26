@@ -333,4 +333,15 @@ class AnimationStore(private val context: Context) {
         }
         firstImported!!
     }
+
+    suspend fun clearReactionBestMs() {
+        context.glyphDataStore.edit { prefs ->
+            prefs.remove(Keys.REACTION_BEST_MS)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_MASTER_BRIGHTNESS = 0.85f
+        const val DEFAULT_LIVE_HARDWARE_SYNC = true
+    }
 }

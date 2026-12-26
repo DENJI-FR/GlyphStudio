@@ -78,6 +78,8 @@ import com.glyphstudio.app.GlyphStudioApp
 import com.glyphstudio.app.data.ComposerHit
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.ResetConfirmDialog
+import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
 import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioChip
@@ -176,6 +178,7 @@ private fun RingtoneSequencerContent(app: GlyphStudioApp) {
     var exportJson by remember { mutableStateOf("") }
     var showImportDialog by remember { mutableStateOf(false) }
     var importJson by remember { mutableStateOf("") }
+    var showResetDialog by remember { mutableStateOf(false) }
 
     val openAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -224,11 +227,20 @@ private fun RingtoneSequencerContent(app: GlyphStudioApp) {
                         maxLines = 1
                     )
                 }
-                StudioChip(
-                    label = "New",
-                    selected = false,
-                    onClick = { engine.newEmptySequence() }
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioChip(
+                        label = "New",
+                        selected = false,
+                        onClick = { engine.newEmptySequence() }
+                    )
+                    ResetSettingsButton(
+                        compact = true,
+                        onClick = { showResetDialog = true }
+                    )
+                }
             }
         }
 
@@ -796,6 +808,20 @@ private fun RingtoneSequencerContent(app: GlyphStudioApp) {
                     Text("CANCEL", color = TextSecondary, fontFamily = FontFamily.Monospace)
                 }
             }
+        )
+    }
+
+    if (showResetDialog) {
+        ResetConfirmDialog(
+            tabName = "Composer",
+            summary = "Stops playback/recording, resets speed to 1.0x, Loop ON, Overdub ON, Erase OFF, brightness to 100%, unloads the current track, and clears unsaved hits. Your saved sequences are kept.",
+            onConfirm = {
+                app.setQuickTileActiveMode(null)
+                engine.resetToDefaults()
+                showResetDialog = false
+                Toast.makeText(context, "Composer reset to original settings", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetDialog = false }
         )
     }
 }

@@ -51,10 +51,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glyphstudio.app.GlyphStudioApp
+import com.glyphstudio.app.data.AnimationStore
 import com.glyphstudio.app.data.EditorTool
 import com.glyphstudio.app.glyph.GlyphMapping
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.ResetConfirmDialog
+import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
 import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioChip
@@ -93,6 +96,7 @@ fun EditorScreen(app: GlyphStudioApp) {
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
+    var showResetDialog by remember { mutableStateOf(false) }
 
     fun pushHistory(previous: FloatArray) {
         undoStack.add(previous.copyOf())
@@ -170,14 +174,14 @@ fun EditorScreen(app: GlyphStudioApp) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header + Live Hardware Sync switch
+        // Header + Live Hardware Sync switch + Reset
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(text = "SEGMENT EDITOR", style = MaterialTheme.typography.headlineSmall)
                     val segInfo = selectedSegment?.let {
                         "${GlyphMapping.labelOf(it)} (CH $it) • ${(canvasFrame[it] * 100).roundToInt()}%"
@@ -189,13 +193,15 @@ fun EditorScreen(app: GlyphStudioApp) {
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "SYNC",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (liveSync) TextPrimary else TextMuted
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
                     Switch(
                         checked = liveSync,
                         onCheckedChange = { enabled ->
@@ -211,6 +217,10 @@ fun EditorScreen(app: GlyphStudioApp) {
                             uncheckedThumbColor = TextSecondary,
                             uncheckedTrackColor = SurfaceElevated
                         )
+                    )
+                    ResetSettingsButton(
+                        compact = true,
+                        onClick = { showResetDialog = true }
                     )
                 }
             }
@@ -490,6 +500,31 @@ fun EditorScreen(app: GlyphStudioApp) {
                     Text("CANCEL", color = TextSecondary, fontFamily = FontFamily.Monospace)
                 }
             }
+        )
+    }
+
+    if (showResetDialog) {
+        ResetConfirmDialog(
+            tabName = "Editor",
+            summary = "Resets tool to Paint, brush brightness to 100%, Mirror OFF, Live Sync ON, and clears the canvas & undo history. Your saved static designs are kept.",
+            onConfirm = {
+                activeTool = EditorTool.PAINT
+                brushBrightness = 1f
+                mirrorEnabled = false
+                selectedSegment = null
+                undoStack.clear()
+                redoStack.clear()
+                val blank = FloatArray(GlyphMapping.CHANNEL_COUNT)
+                canvasFrame = blank
+                canvasRevision++
+                app.stopActiveGenerators(clearHardware = true)
+                scope.launch {
+                    app.animationStore.setLiveHardwareSync(AnimationStore.DEFAULT_LIVE_HARDWARE_SYNC)
+                }
+                showResetDialog = false
+                Toast.makeText(context, "Editor reset to original settings", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetDialog = false }
         )
     }
 }

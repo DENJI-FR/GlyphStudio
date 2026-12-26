@@ -392,6 +392,29 @@ class ComposerEngine(
         _statusMessage.value = "Created blank sequence"
     }
 
+    fun resetToDefaults() {
+        stop(clearHardware = true)
+        waveformJob?.cancel()
+        waveformJob = null
+        _isLoadingWaveform.value = false
+        releaseMediaPlayer()
+        _isLooping.value = true
+        _overdubEnabled.value = true
+        _eraseMode.value = false
+        _playbackSpeed.value = 1.0f
+        _brushBrightness.value = 1.0f
+        hitUndoStack.clear()
+        _sequence.value = ComposerSequence(
+            name = "New Ringtone Sequence",
+            audioUri = null,
+            audioName = "No Audio Loaded",
+            durationMs = 10_000L,
+            hits = emptyList()
+        )
+        _waveform.value = FloatArray(WAVEFORM_BINS) { 0.12f }
+        _statusMessage.value = "Reset to original settings"
+    }
+
     private fun eraseHitsNear(channelIndex: Int, posMs: Long) {
         val windowMs = 280L
         val before = _sequence.value.hits

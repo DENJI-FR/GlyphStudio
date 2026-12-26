@@ -70,6 +70,8 @@ import com.glyphstudio.app.data.StarterPresets
 import com.glyphstudio.app.glyph.GlyphMapping
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.ResetConfirmDialog
+import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
 import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioChip
@@ -108,6 +110,7 @@ fun AnimatorScreen(app: GlyphStudioApp) {
     var exportJson by remember { mutableStateOf("") }
     var showImportDialog by remember { mutableStateOf(false) }
     var importJson by remember { mutableStateOf("") }
+    var showResetDialog by remember { mutableStateOf(false) }
 
     // Keep selectedAnim synced with persisted list updates when not mid-edit
     LaunchedEffect(animations) {
@@ -168,7 +171,10 @@ fun AnimatorScreen(app: GlyphStudioApp) {
                         color = NothingRed
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconChip(
                         icon = if (favoriteId == selectedAnim.id) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
                         tint = if (favoriteId == selectedAnim.id) NothingRed else TextPrimary,
@@ -185,6 +191,10 @@ fun AnimatorScreen(app: GlyphStudioApp) {
                             newAnimName = "Sequence ${animations.size + 1}"
                             showNewDialog = true
                         }
+                    )
+                    ResetSettingsButton(
+                        compact = true,
+                        onClick = { showResetDialog = true }
                     )
                 }
             }
@@ -668,6 +678,27 @@ fun AnimatorScreen(app: GlyphStudioApp) {
                     Text("CANCEL", color = TextSecondary, fontFamily = FontFamily.Monospace)
                 }
             }
+        )
+    }
+
+    if (showResetDialog) {
+        ResetConfirmDialog(
+            tabName = "Animator",
+            summary = "Stops playback, restores all 7 built-in presets to factory timing and patterns, resets favorite to Arc Wave, and returns to frame F1. Your custom sequences are kept.",
+            onConfirm = {
+                app.playbackEngine.stop(clearHardware = true)
+                val defaultPreset = StarterPresets.all.first()
+                selectedAnim = defaultPreset
+                selectedFrameIdx = 0
+                scope.launch {
+                    app.animationStore.resetStarterPresets()
+                    app.animationStore.setFavoritePresetId(defaultPreset.id)
+                    app.animationStore.setLastPresetId(defaultPreset.id)
+                }
+                showResetDialog = false
+                Toast.makeText(context, "Animator reset to original settings", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetDialog = false }
         )
     }
 }

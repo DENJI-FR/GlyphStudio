@@ -123,6 +123,19 @@ class AudioVisualizerEngine(
         _maxBrightness.value = value.coerceIn(0.1f, 1.0f)
     }
 
+    fun resetToDefaults() {
+        stop(clearHardware = true)
+        fft.reset()
+        channelPeaks.fill(0f)
+        shockwaveProgress = 2f
+        _sourcePreference.value = VisualizerSource.AUTO
+        _mode.value = VisualizerMode.SPECTRUM_SPLIT
+        _sensitivity.value = 1.15f
+        _decaySmoothness.value = 0.62f
+        _maxBrightness.value = 1.0f
+        _statusMessage.value = null
+    }
+
     /**
      * Starts local FFT visualization using `Visualizer(0)` output mix with automatic fallback
      * to `AudioRecord` mic capture. Caller must ensure `RECORD_AUDIO` permission is granted.

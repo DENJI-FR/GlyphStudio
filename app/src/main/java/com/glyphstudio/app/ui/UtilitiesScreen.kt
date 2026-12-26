@@ -27,7 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +46,8 @@ import com.glyphstudio.app.service.GlyphQuickTileService
 import com.glyphstudio.app.system.GlyphWidgetReceiver
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.ResetConfirmDialog
+import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
 import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioChip
@@ -76,6 +81,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
     val quickTileMode by app.animationStore.quickTileModeFlow.collectAsState(initial = QuickTileMode.VISUALIZER)
     val lastSequenceId by app.animationStore.lastSequenceIdFlow.collectAsState(initial = null)
     val sequences by app.animationStore.composerSequencesFlow.collectAsState(initial = emptyList())
+    var showResetDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         app.utilityEngine.refreshBattery()
@@ -89,12 +95,22 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Column {
-                Text(text = "UTILITIES", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    text = "BATTERY, FOCUS TIMER, TILE & WIDGET",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "UTILITIES", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = "BATTERY, FOCUS TIMER, TILE & WIDGET",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+                ResetSettingsButton(
+                    compact = true,
+                    onClick = { showResetDialog = true }
                 )
             }
         }
@@ -352,6 +368,24 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                 )
             }
         }
+    }
+
+    if (showResetDialog) {
+        ResetConfirmDialog(
+            tabName = "Utilities",
+            summary = "Stops Battery Gauge & Focus Timer, resets timer to 25:00, and reverts the Glyph3A Quick Settings Tile mode to Pro Music Visualizer.",
+            onConfirm = {
+                app.setQuickTileActiveMode(null)
+                app.utilityEngine.resetToDefaults()
+                scope.launch {
+                    app.animationStore.setQuickTileMode(QuickTileMode.VISUALIZER)
+                    GlyphQuickTileService.requestUpdate(context)
+                }
+                showResetDialog = false
+                Toast.makeText(context, "Utilities reset to original settings", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetDialog = false }
+        )
     }
 }
 

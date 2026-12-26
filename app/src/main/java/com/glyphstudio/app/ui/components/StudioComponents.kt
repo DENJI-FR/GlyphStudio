@@ -17,11 +17,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,4 +247,91 @@ fun StudioActionButton(
             maxLines = 1
         )
     }
+}
+
+@Composable
+fun ResetSettingsButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(SurfaceElevated)
+            .border(1.dp, HairlineBorder, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(
+                horizontal = if (compact) 9.dp else 11.dp,
+                vertical = if (compact) 6.dp else 7.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.RestartAlt,
+            contentDescription = "Reset to original settings",
+            tint = TextSecondary,
+            modifier = Modifier.size(14.dp)
+        )
+        if (!compact) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "RESET",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp,
+                letterSpacing = 0.7.sp,
+                color = TextSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun ResetConfirmDialog(
+    tabName: String,
+    summary: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceElevated,
+        title = {
+            Text(
+                text = "RESET ${tabName.uppercase()}?",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = TextPrimary
+            )
+        },
+        text = {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(
+                    text = "RESET",
+                    color = NothingRed,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "CANCEL",
+                    color = TextSecondary,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    )
 }

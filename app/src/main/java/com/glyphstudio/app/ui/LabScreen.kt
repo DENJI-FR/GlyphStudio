@@ -2,6 +2,7 @@ package com.glyphstudio.app.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -55,6 +56,8 @@ import com.glyphstudio.app.data.VisualizerMode
 import com.glyphstudio.app.data.VisualizerSource
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.ResetConfirmDialog
+import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
 import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioChip
@@ -111,6 +114,8 @@ fun LabScreen(app: GlyphStudioApp) {
         )
     }
 
+    var showResetDialog by remember { mutableStateOf(false) }
+
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -144,7 +149,7 @@ fun LabScreen(app: GlyphStudioApp) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(text = "PRO LAB", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         text = "4-BAND FFT VISUALIZER & PHYSICS",
@@ -152,34 +157,43 @@ fun LabScreen(app: GlyphStudioApp) {
                         color = TextSecondary
                     )
                 }
-                if (selectedSection == 0 && audioRunning) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(SurfaceElevated)
-                            .border(
-                                1.dp,
-                                if (beatDrop > 0.35f) NothingRed else HairlineBorder,
-                                RoundedCornerShape(50)
-                            )
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selectedSection == 0 && audioRunning) {
+                        Row(
                             modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (beatDrop > 0.35f) NothingRed else ConnectedGreen)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (beatDrop > 0.35f) "DROP" else activeSource,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            color = if (beatDrop > 0.35f) NothingRed else TextPrimary
-                        )
+                                .clip(RoundedCornerShape(50))
+                                .background(SurfaceElevated)
+                                .border(
+                                    1.dp,
+                                    if (beatDrop > 0.35f) NothingRed else HairlineBorder,
+                                    RoundedCornerShape(50)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (beatDrop > 0.35f) NothingRed else ConnectedGreen)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (beatDrop > 0.35f) "DROP" else activeSource,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                color = if (beatDrop > 0.35f) NothingRed else TextPrimary
+                            )
+                        }
                     }
+                    ResetSettingsButton(
+                        compact = true,
+                        onClick = { showResetDialog = true }
+                    )
                 }
             }
         }
@@ -484,6 +498,21 @@ fun LabScreen(app: GlyphStudioApp) {
                 }
             }
         }
+    }
+
+    if (showResetDialog) {
+        ResetConfirmDialog(
+            tabName = "Lab",
+            summary = "Stops Visualizer & Physics, resets input source to Auto, mode to Spectrum Split, Sensitivity 1.15x, Decay 62%, Max Brightness 100%, and Physics to Gravity Roll.",
+            onConfirm = {
+                app.setQuickTileActiveMode(null)
+                app.audioVisualizerEngine.resetToDefaults()
+                app.physicsEngine.resetToDefaults()
+                showResetDialog = false
+                Toast.makeText(context, "Lab reset to original settings", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetDialog = false }
+        )
     }
 }
 

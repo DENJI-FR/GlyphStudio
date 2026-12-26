@@ -160,6 +160,20 @@ class PhysicsEngine(
         }
     }
 
+    fun resetToDefaults() {
+        stop(clearHardware = true)
+        _mode.value = PhysicsMode.GRAVITY_ROLL
+        gx = 0f
+        gy = 1f
+        _tiltX.value = 0f
+        _tiltY.value = 1f
+        ballAngle = 90f
+        ballVel = 40f
+        fluidAngle = 90f
+        fluidVel = 0f
+        trailBuffer.fill(0f)
+    }
+
     override fun onSensorChanged(event: SensorEvent?) {
         event ?: return
         // On Android portrait phones, +X points right (screen right), +Y points up (screen up).

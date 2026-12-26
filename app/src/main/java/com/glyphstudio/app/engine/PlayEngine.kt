@@ -328,6 +328,16 @@ class PlayEngine(
         }
     }
 
+    fun resetToDefaults() {
+        stopAll(clearHardware = true)
+        _lastReactionMs.value = null
+        _morseWpm.value = 14
+        _morseLoop.value = false
+        _bpm.value = 120
+        _beatsPerBar.value = 4
+        tapTimestamps.clear()
+    }
+
     companion object {
         private val MORSE_TABLE: Map<Char, String> = mapOf(
             'A' to ".-", 'B' to "-...", 'C' to "-.-.", 'D' to "-..", 'E' to ".",

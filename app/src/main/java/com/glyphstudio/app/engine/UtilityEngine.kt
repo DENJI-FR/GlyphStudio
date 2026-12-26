@@ -170,6 +170,13 @@ class UtilityEngine(
         }
     }
 
+    fun resetToDefaults() {
+        stopAll(clearHardware = true)
+        _timerDurationSec.value = 25 * 60
+        _timerRemainingSec.value = 25 * 60
+        refreshBattery()
+    }
+
     private fun pushCountdownRing(fraction: Float) {
         val exactLit = fraction.coerceIn(0f, 1f) * GlyphMapping.CHANNEL_COUNT
         val frame = FloatArray(GlyphMapping.CHANNEL_COUNT)
