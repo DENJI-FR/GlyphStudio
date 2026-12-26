@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized Phone (3a) Glyph ring icon -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,74 A28,28 0 1,1 72,30"
+        android:strokeWidth="5.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M78,38 A28,28 0 0,1 74,73"
+        android:strokeWidth="5.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M65,80 A28,28 0 0,1 43,80"
+        android:strokeWidth="5.5"
+        android:strokeColor="#D71921"
+        android:strokeLineCap="round" />
+    <!-- Dot-matrix camera accent -->
+    <path
+        android:fillColor="#2A2A2A"
+        android:pathData="M45,54 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <path
+        android:fillColor="#2A2A2A"
+        android:pathData="M56,54 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+</vector>
