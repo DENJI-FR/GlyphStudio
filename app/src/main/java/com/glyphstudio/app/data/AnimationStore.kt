@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -40,6 +41,7 @@ class AnimationStore(private val context: Context) {
         val LAST_PRESET_ID = stringPreferencesKey("last_preset_id")
         val FAVORITE_PRESET_ID = stringPreferencesKey("favorite_preset_id")
         val QUICK_TILE_MODE = stringPreferencesKey("quick_tile_mode")
+        val ACTIVE_TOY_INDEX = intPreferencesKey("active_toy_index")
         val REACTION_BEST_MS = longPreferencesKey("reaction_best_ms")
         val MASTER_BRIGHTNESS = floatPreferencesKey("master_brightness")
         val LIVE_HARDWARE_SYNC = booleanPreferencesKey("live_hardware_sync")
@@ -86,6 +88,10 @@ class AnimationStore(private val context: Context) {
     val quickTileModeFlow: Flow<QuickTileMode> = context.glyphDataStore.data.map { prefs ->
         val raw = prefs[Keys.QUICK_TILE_MODE]
         QuickTileMode.entries.find { it.name == raw } ?: QuickTileMode.VISUALIZER
+    }
+
+    val activeToyIndexFlow: Flow<Int> = context.glyphDataStore.data.map { prefs ->
+        (prefs[Keys.ACTIVE_TOY_INDEX] ?: 0).coerceIn(0, GlyphToyType.entries.lastIndex)
     }
 
     val reactionBestMsFlow: Flow<Long?> = context.glyphDataStore.data.map { prefs ->
@@ -337,6 +343,12 @@ class AnimationStore(private val context: Context) {
     suspend fun clearReactionBestMs() {
         context.glyphDataStore.edit { prefs ->
             prefs.remove(Keys.REACTION_BEST_MS)
+        }
+    }
+
+    suspend fun setActiveToyIndex(index: Int) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_TOY_INDEX] = index.coerceIn(0, GlyphToyType.entries.lastIndex)
         }
     }
 

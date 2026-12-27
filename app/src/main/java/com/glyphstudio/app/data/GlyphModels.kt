@@ -145,9 +145,71 @@ data class ComposerExportBundle(
 )
 
 /**
+ * Interactive hardware mini-apps inside the Glyph Toys carousel deck.
+ */
+enum class GlyphToyType(
+    val title: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val actionLabel: String?,
+    val usesSensor: Boolean
+) {
+    MAGIC_8_BALL(
+        title = "Magic 8-Ball",
+        shortLabel = "8-Ball",
+        subtitle = "Shake for Yes, No, or Maybe",
+        actionLabel = "Shake",
+        usesSensor = true
+    ),
+    SPIN_ROULETTE(
+        title = "Spin the Bottle",
+        shortLabel = "Spin",
+        subtitle = "Tap or shake to spin A + C",
+        actionLabel = "Spin",
+        usesSensor = true
+    ),
+    POCKET_DICE(
+        title = "Pocket Dice",
+        shortLabel = "Dice",
+        subtitle = "Shake to roll 1–6 on Arc C",
+        actionLabel = "Roll",
+        usesSensor = true
+    ),
+    SPIRIT_LEVEL(
+        title = "Spirit Level",
+        shortLabel = "Level",
+        subtitle = "Live bubble balance on Arc C (±1°)",
+        actionLabel = null,
+        usesSensor = true
+    ),
+    TUG_OF_WAR(
+        title = "Tug-of-War",
+        shortLabel = "Tug",
+        subtitle = "2-player split-screen tap battle",
+        actionLabel = "Rematch",
+        usesSensor = false
+    ),
+    DAYLIGHT_ARC(
+        title = "Daylight Arc",
+        shortLabel = "Sun",
+        subtitle = "6 AM – 10 PM ambient sun position",
+        actionLabel = "Refresh",
+        usesSensor = false
+    ),
+    GLYPH_PET(
+        title = "Glyph Pet",
+        shortLabel = "Pet",
+        subtitle = "Breathes at rest · dizzy when shaken",
+        actionLabel = "Shake",
+        usesSensor = true
+    )
+}
+
+/**
  * Quick Settings Tile (`Glyph3A`) mode toggled on single tap from the notification shade.
  */
 enum class QuickTileMode(val label: String, val subtitleActive: String, val subtitleIdle: String) {
+    GLYPH_TOYS("Glyph Toys", "Toy Active", "Tap: Toys"),
     VISUALIZER("Pro Music Visualizer", "Visualizer LIVE", "Tap: Visualizer"),
     TORCH("Glyph Torch", "Torch ON", "Tap: Torch"),
     LAST_SEQUENCE("Last Recorded Sequence", "Sequence LIVE", "Tap: Sequence")
@@ -179,6 +241,7 @@ enum class StudioTab(val route: String, val label: String) {
     DASHBOARD("dashboard", "Home"),
     EDITOR("editor", "Edit"),
     COMPOSER("composer", "Comp"),
+    TOYS("toys", "Toys"),
     LAB("lab", "Lab"),
     PLAY("play", "Play"),
     UTILITIES("utilities", "Util")

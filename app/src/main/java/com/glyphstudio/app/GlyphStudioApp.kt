@@ -11,6 +11,7 @@ import com.glyphstudio.app.engine.PlaybackEngine
 import com.glyphstudio.app.engine.UtilityEngine
 import com.glyphstudio.app.glyph.GlyphController
 import com.glyphstudio.app.service.GlyphQuickTileService
+import com.glyphstudio.app.toys.GlyphToysEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +37,8 @@ class GlyphStudioApp : Application() {
         private set
     lateinit var composerEngine: ComposerEngine
         private set
+    lateinit var glyphToysEngine: GlyphToysEngine
+        private set
     lateinit var physicsEngine: PhysicsEngine
         private set
     lateinit var audioVisualizerEngine: AudioVisualizerEngine
@@ -54,6 +57,7 @@ class GlyphStudioApp : Application() {
         animationStore = AnimationStore(this)
         playbackEngine = PlaybackEngine(appScope, glyphController)
         composerEngine = ComposerEngine(this, appScope, glyphController)
+        glyphToysEngine = GlyphToysEngine(this, appScope, glyphController)
         physicsEngine = PhysicsEngine(this, appScope, glyphController)
         audioVisualizerEngine = AudioVisualizerEngine(appScope, glyphController)
         playEngine = PlayEngine(appScope, glyphController)
@@ -73,13 +77,14 @@ class GlyphStudioApp : Application() {
     fun isQuickTileActive(): Boolean = _quickTileActiveMode.value != null
 
     /**
-     * Stops any currently running dynamic LED generator (animation, composer, physics, audio,
+     * Stops any currently running dynamic LED generator (animation, composer, toys, physics, audio,
      * play extras, or utility gauge) before starting another so they never contend over the
      * 36 Glyph channels.
      */
     fun stopActiveGenerators(clearHardware: Boolean = false) {
         playbackEngine.stop(clearHardware = false)
         composerEngine.stop(clearHardware = false)
+        glyphToysEngine.stop(clearHardware = false)
         physicsEngine.stop(clearHardware = false)
         audioVisualizerEngine.stop(clearHardware = false)
         playEngine.stopAll(clearHardware = false)
@@ -92,13 +97,16 @@ class GlyphStudioApp : Application() {
     }
 
     /**
-     * Always stops foreground-only sensor/game loops during `onPause()`, while allowing Torch or
+     * Always stops foreground-only sensor/game/toy loops during `onPause()`, while allowing Torch or
      * a Quick Settings Tile-launched mode to keep running cleanly in the background.
      */
     fun pauseForegroundOnlyEngines() {
         physicsEngine.stop(clearHardware = false)
         playEngine.stopAll(clearHardware = false)
         utilityEngine.stopAll(clearHardware = false)
+        if (_quickTileActiveMode.value != QuickTileMode.GLYPH_TOYS) {
+            glyphToysEngine.stop(clearHardware = false)
+        }
         val keepAlive = glyphController.torchEnabled.value || isQuickTileActive()
         if (!keepAlive) {
             playbackEngine.stop(clearHardware = false)

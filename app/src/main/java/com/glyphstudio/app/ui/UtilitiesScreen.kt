@@ -252,6 +252,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = when (quickTileMode) {
+                        QuickTileMode.GLYPH_TOYS -> "Single tap cycles: 8-Ball → Spin → Dice → Level → Tug → Sun → Pet → Off."
                         QuickTileMode.VISUALIZER -> "Single tap toggles the Pro FFT Music Visualizer (requires audio permission)."
                         QuickTileMode.TORCH -> "Single tap toggles full 36-LED Glyph Torch."
                         QuickTileMode.LAST_SEQUENCE -> "Single tap replays: $lastSeqName"

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -54,6 +55,7 @@ import com.glyphstudio.app.ui.EditorScreen
 import com.glyphstudio.app.ui.LabScreen
 import com.glyphstudio.app.ui.Phone3aLockScreen
 import com.glyphstudio.app.ui.PlayScreen
+import com.glyphstudio.app.ui.ToysScreen
 import com.glyphstudio.app.ui.UtilitiesScreen
 import com.glyphstudio.app.ui.theme.GlyphStudioTheme
 import com.glyphstudio.app.ui.theme.GlyphWhite
@@ -120,6 +122,9 @@ class MainActivity : ComponentActivity() {
             } else {
                 studioApp.physicsEngine.stop(clearHardware = false)
                 studioApp.playEngine.stopAll(clearHardware = false)
+                if (studioApp.quickTileActiveMode.value != com.glyphstudio.app.data.QuickTileMode.GLYPH_TOYS) {
+                    studioApp.glyphToysEngine.stop(clearHardware = false)
+                }
             }
         }
         super.onDestroy()
@@ -166,6 +171,7 @@ private fun GlyphStudioRoot(app: GlyphStudioApp) {
                 composable(StudioTab.DASHBOARD.route) { DashboardScreen(app) }
                 composable(StudioTab.EDITOR.route) { EditorScreen(app) }
                 composable(StudioTab.COMPOSER.route) { ComposerScreen(app) }
+                composable(StudioTab.TOYS.route) { ToysScreen(app) }
                 composable(StudioTab.LAB.route) { LabScreen(app) }
                 composable(StudioTab.PLAY.route) { PlayScreen(app) }
                 composable(StudioTab.UTILITIES.route) { UtilitiesScreen(app) }
@@ -194,7 +200,7 @@ private fun NothingBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 9.dp),
+                .padding(horizontal = 4.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -211,14 +217,14 @@ private fun NothingBottomBar(
                         imageVector = tabIcon(tab),
                         contentDescription = tab.label,
                         tint = if (selected) GlyphWhite else TextMuted,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = tab.label,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         color = if (selected) GlyphWhite else TextMuted,
                         maxLines = 1
                     )
@@ -239,6 +245,7 @@ private fun tabIcon(tab: StudioTab): ImageVector = when (tab) {
     StudioTab.DASHBOARD -> Icons.Outlined.Dashboard
     StudioTab.EDITOR -> Icons.Outlined.Brush
     StudioTab.COMPOSER -> Icons.Outlined.LibraryMusic
+    StudioTab.TOYS -> Icons.Outlined.Widgets
     StudioTab.LAB -> Icons.Outlined.GraphicEq
     StudioTab.PLAY -> Icons.Outlined.SportsEsports
     StudioTab.UTILITIES -> Icons.Outlined.Build
