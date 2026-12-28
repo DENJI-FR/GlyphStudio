@@ -88,6 +88,20 @@ class GlyphToysEngine(
     private var petCharging = false
     private var petDizzyUntilMs = 0L
 
+    // Lie Detector rigged outcome (null = random, true = TRUTH, false = LIE)
+    private var lieRiggedOutcome: Boolean? = null
+
+    // Air-Drum linear high-pass filter & decay envelopes
+    private var gravityX = 0f
+    private var gravityY = 0f
+    private var gravityZ = SensorManager.GRAVITY_EARTH
+    private var lastKickMs = 0L
+    private var lastSnareMs = 0L
+    private var lastHatMs = 0L
+    private var kickEnv = 0f
+    private var snareEnv = 0f
+    private var hatEnv = 0f
+
     // Shake detection & level filter state
     private var lastShakeMs = 0L
     private var smoothedAccelMag = SensorManager.GRAVITY_EARTH
@@ -165,11 +179,27 @@ class GlyphToysEngine(
                 petDizzyUntilMs = 0L
                 startPetLoop()
             }
+
+            GlyphToyType.LIE_DETECTOR -> {
+                lieRiggedOutcome = null
+                _headlineValue.value = "READY"
+                _statusText.value = "Place finger · tap Test"
+                glyphController.setChannels(previewFrame(toy))
+            }
+
+            GlyphToyType.AIR_DRUM -> {
+                kickEnv = 0f
+                snareEnv = 0f
+                hatEnv = 0f
+                _headlineValue.value = "LIVE"
+                _statusText.value = if (hasAccelerometer) "Flick Z=Kick · X=Snare · Y=Hat" else "Tap pads below"
+                startAirDrumLoop()
+            }
         }
     }
 
     /**
-     * Triggers the toy's primary manual action (Shake / Spin / Roll / Rematch / Refresh).
+     * Triggers the toy's primary manual action (Shake / Spin / Roll / Rematch / Refresh / Test / Kick).
      */
     fun triggerAction() {
         when (_activeToy.value) {
@@ -179,7 +209,40 @@ class GlyphToysEngine(
             GlyphToyType.TUG_OF_WAR -> resetTugOfWar()
             GlyphToyType.DAYLIGHT_ARC -> renderDaylightNow()
             GlyphToyType.GLYPH_PET -> triggerPetDizzy()
+            GlyphToyType.LIE_DETECTOR -> triggerLieDetector()
+            GlyphToyType.AIR_DRUM -> triggerDrumHit(DrumPad.KICK)
             GlyphToyType.SPIRIT_LEVEL, null -> Unit
+        }
+    }
+
+    fun setLieDetectorOutcome(isTruth: Boolean) {
+        if (_activeToy.value != GlyphToyType.LIE_DETECTOR) return
+        lieRiggedOutcome = isTruth
+    }
+
+    fun triggerDrumHit(pad: DrumPad) {
+        if (_activeToy.value != GlyphToyType.AIR_DRUM) return
+        when (pad) {
+            DrumPad.KICK -> {
+                kickEnv = 1f
+                _headlineValue.value = "KICK"
+                _statusText.value = "Arc C punch"
+                hapticHeavy()
+            }
+
+            DrumPad.SNARE -> {
+                snareEnv = 1f
+                _headlineValue.value = "SNARE"
+                _statusText.value = "Arc A crack"
+                hapticClick()
+            }
+
+            DrumPad.HI_HAT -> {
+                hatEnv = 1f
+                _headlineValue.value = "HI-HAT"
+                _statusText.value = "Strip B shimmer"
+                hapticTick()
+            }
         }
     }
 
@@ -234,6 +297,7 @@ class GlyphToysEngine(
         _isBusy.value = false
         _isLevelLocked.value = false
         wasLevelLocked = false
+        lieRiggedOutcome = null
         if (clearHardware) {
             glyphController.turnOff(force = false)
         }
@@ -284,6 +348,18 @@ class GlyphToysEngine(
                 out[23] = 0.9f; out[27] = 0.9f
                 out[33] = 0.35f
             }
+
+            GlyphToyType.LIE_DETECTOR -> {
+                out[9] = 0.75f; out[10] = 0.75f
+                out[25] = 0.75f
+                out[31] = 0.4f; out[33] = 0.9f; out[35] = 0.4f
+            }
+
+            GlyphToyType.AIR_DRUM -> {
+                for (i in GlyphMapping.C_RANGE) out[i] = if (i in 5..14) 0.75f else 0.22f
+                for (i in GlyphMapping.A_RANGE) out[i] = 0.42f
+                for (i in GlyphMapping.B_RANGE) out[i] = 0.6f
+            }
         }
         return out
     }
@@ -311,6 +387,32 @@ class GlyphToysEngine(
                 hapticTick()
             }
             wasLevelLocked = locked
+            return
+        }
+
+        // Air-Drum linear acceleration flick detector (Kick=Z, Snare=X, Hi-Hat=Y).
+        if (toy == GlyphToyType.AIR_DRUM) {
+            gravityX = gravityX * 0.82f + ax * 0.18f
+            gravityY = gravityY * 0.82f + ay * 0.18f
+            gravityZ = gravityZ * 0.82f + az * 0.18f
+            val dx = ax - gravityX
+            val dy = ay - gravityY
+            val dz = az - gravityZ
+            val now = System.currentTimeMillis()
+
+            val adx = abs(dx)
+            val ady = abs(dy)
+            val adz = abs(dz)
+            if (adz >= adx && adz >= ady && adz > DRUM_KICK_THRESHOLD && now - lastKickMs > DRUM_COOLDOWN_MS) {
+                lastKickMs = now
+                triggerDrumHit(DrumPad.KICK)
+            } else if (adx >= ady && adx > DRUM_SNARE_THRESHOLD && now - lastSnareMs > DRUM_COOLDOWN_MS) {
+                lastSnareMs = now
+                triggerDrumHit(DrumPad.SNARE)
+            } else if (ady > DRUM_HAT_THRESHOLD && now - lastHatMs > DRUM_COOLDOWN_MS) {
+                lastHatMs = now
+                triggerDrumHit(DrumPad.HI_HAT)
+            }
             return
         }
 
@@ -785,6 +887,116 @@ class GlyphToysEngine(
         }
     }
 
+    // ==================== 8. LIE DETECTOR / HEARTBEAT FAKE-OUT ====================
+
+    private fun triggerLieDetector() {
+        if (_isBusy.value) return
+        _isBusy.value = true
+        _headlineValue.value = "SCAN"
+        _statusText.value = "Hold steady — reading pulse…"
+
+        actionJob?.cancel()
+        actionJob = scope.launch {
+            try {
+                val n = GlyphMapping.CHANNEL_COUNT
+                // Rising tension heartbeat beats across 4.4s with accelerating lub-dub haptics.
+                val beatIntervals = longArrayOf(680L, 580L, 500L, 430L, 360L, 310L, 260L)
+                for ((idx, waitMs) in beatIntervals.withIndex()) {
+                    val intensity = (0.35f + idx * 0.1f).coerceAtMost(1f)
+                    val frame = FloatArray(n) { ch ->
+                        when (ch) {
+                            in GlyphMapping.C_RANGE -> intensity * 0.85f
+                            in GlyphMapping.A_RANGE -> intensity * 0.55f
+                            else -> intensity
+                        }
+                    }
+                    glyphController.setChannels(frame)
+                    hapticHeartbeat()
+                    delay(120L)
+                    glyphController.setChannels(FloatArray(n) { intensity * 0.15f })
+                    delay((waitMs - 120L).coerceAtLeast(110L))
+                }
+
+                val isTruth = lieRiggedOutcome ?: Random.nextBoolean()
+                lieRiggedOutcome = null
+
+                if (isTruth) {
+                    _headlineValue.value = "TRUTH"
+                    _statusText.value = "Steady signal confirmed"
+                    hapticClick()
+                    glyphController.setChannels(FloatArray(n) { 0.92f })
+                    delay(2_200L)
+                } else {
+                    _headlineValue.value = "LIE"
+                    _statusText.value = "Spike detected on Strip B"
+                    val off = FloatArray(n)
+                    repeat(7) {
+                        val bChaotic = FloatArray(n)
+                        for (i in GlyphMapping.B_RANGE) {
+                            bChaotic[i] = if (Random.nextFloat() > 0.2f) 1f else 0.1f
+                        }
+                        glyphController.setChannels(bChaotic)
+                        hapticHeavy()
+                        delay(85L)
+                        glyphController.setChannels(off)
+                        delay(65L)
+                    }
+                    val bSolid = FloatArray(n)
+                    for (i in GlyphMapping.B_RANGE) bSolid[i] = 1f
+                    glyphController.setChannels(bSolid)
+                    delay(1_000L)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    // ==================== 9. AIR-DRUM / BEAT TAPPER ====================
+
+    private fun startAirDrumLoop() {
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            while (isActive && _activeToy.value == GlyphToyType.AIR_DRUM) {
+                val frame = FloatArray(GlyphMapping.CHANNEL_COUNT)
+                if (kickEnv > 0.02f) {
+                    for (i in GlyphMapping.C_RANGE) frame[i] = kickEnv
+                    kickEnv *= 0.72f
+                } else {
+                    kickEnv = 0f
+                }
+                if (snareEnv > 0.02f) {
+                    for (i in GlyphMapping.A_RANGE) frame[i] = snareEnv
+                    snareEnv *= 0.66f
+                } else {
+                    snareEnv = 0f
+                }
+                if (hatEnv > 0.02f) {
+                    for (i in GlyphMapping.B_RANGE) frame[i] = hatEnv
+                    hatEnv *= 0.56f
+                } else {
+                    hatEnv = 0f
+                }
+                glyphController.setChannels(frame)
+                delay(24L)
+            }
+        }
+    }
+
+    private fun hapticHeartbeat() {
+        runCatching {
+            vibrator?.vibrate(
+                VibrationEffect.createWaveform(
+                    longArrayOf(0L, 45L, 70L, 60L),
+                    intArrayOf(0, 180, 0, 255),
+                    -1
+                )
+            )
+        }
+    }
+
     private fun hapticTick() {
         runCatching {
             vibrator?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
@@ -800,9 +1012,19 @@ class GlyphToysEngine(
     companion object {
         private const val SHAKE_THRESHOLD_DELTA = 4.6f
         private const val SHAKE_COOLDOWN_MS = 850L
+        private const val DRUM_KICK_THRESHOLD = 6.2f
+        private const val DRUM_SNARE_THRESHOLD = 5.6f
+        private const val DRUM_HAT_THRESHOLD = 5.0f
+        private const val DRUM_COOLDOWN_MS = 135L
 
         private val YES_PHRASES = listOf("It is certain", "Signs point to yes", "Without a doubt", "Count on it")
         private val NO_PHRASES = listOf("Outlook not so good", "Don't count on it", "My reply is no", "Very doubtful")
         private val MAYBE_PHRASES = listOf("Ask again later", "Cannot predict now", "Hazy, try again", "Wait and see")
     }
+}
+
+enum class DrumPad {
+    KICK,
+    SNARE,
+    HI_HAT
 }

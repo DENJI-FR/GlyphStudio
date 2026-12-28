@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
  * Native Quick Settings Tile labeled **"Glyph3A"** registered in `AndroidManifest.xml`.
  *
  * Single tap in the notification shade toggles or cycles the selected [QuickTileMode]:
- * - [QuickTileMode.GLYPH_TOYS]: Cycles `8-Ball → Spin → Dice → Level → Tug → Sun → Pet → Off`,
+ * - [QuickTileMode.GLYPH_TOYS]: Cycles `8-Ball → Spin → Dice → Level → Tug → Sun → Pet → Lie → Drums → Off`,
  *   updating the tile subtitle live to the active toy's name.
  * - [QuickTileMode.VISUALIZER]: Pro Music Visualizer (output mix + mic fallback).
  * - [QuickTileMode.TORCH]: Full 36-LED Glyph Torch.

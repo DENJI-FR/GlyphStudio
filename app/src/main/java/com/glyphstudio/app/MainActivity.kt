@@ -103,25 +103,29 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (studioApp.glyphController.isHardwarePhone3a) {
             studioApp.glyphController.resume()
+            studioApp.utilityEngine.resumeFlipMonitorIfEnabled()
         }
     }
 
     override fun onPause() {
-        // Always stop sensors/games; keep LEDs/audio alive only when Torch or Glyph3A Quick Tile is active.
+        // Always stop sensors/games; keep LEDs alive only when Torch, Glyph3A Tile, Bedside Charging, or Thermal Alert is active.
         studioApp.pauseForegroundOnlyEngines()
         super.onPause()
     }
 
     override fun onDestroy() {
         if (isFinishing) {
-            val keepAlive = studioApp.glyphController.torchEnabled.value || studioApp.isQuickTileActive()
+            val keepAlive = studioApp.shouldKeepHardwareAliveInBackground()
             if (!keepAlive) {
                 studioApp.composerEngine.release()
                 studioApp.stopActiveGenerators(clearHardware = true)
+                studioApp.flexEngine.stopAll(clearHardware = false)
+                studioApp.systemFeedbackEngine.destroy()
                 studioApp.glyphController.destroy()
             } else {
                 studioApp.physicsEngine.stop(clearHardware = false)
                 studioApp.playEngine.stopAll(clearHardware = false)
+                studioApp.flexEngine.stopForegroundOnly(clearHardware = false)
                 if (studioApp.quickTileActiveMode.value != com.glyphstudio.app.data.QuickTileMode.GLYPH_TOYS) {
                     studioApp.glyphToysEngine.stop(clearHardware = false)
                 }

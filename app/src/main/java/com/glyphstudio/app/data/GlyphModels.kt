@@ -202,7 +202,59 @@ enum class GlyphToyType(
         subtitle = "Breathes at rest · dizzy when shaken",
         actionLabel = "Shake",
         usesSensor = true
+    ),
+    LIE_DETECTOR(
+        title = "Lie Detector",
+        shortLabel = "Lie",
+        subtitle = "Heartbeat tension · corners hide truth/lie",
+        actionLabel = "Test",
+        usesSensor = false
+    ),
+    AIR_DRUM(
+        title = "Air-Drum",
+        shortLabel = "Drums",
+        subtitle = "Flick for Kick (C), Snare (A), Hi-Hat (B)",
+        actionLabel = "Kick",
+        usesSensor = true
     )
+}
+
+/**
+ * Binds an incoming notification's app package or sender/title keyword to a saved Glyph sequence.
+ */
+@Serializable
+data class VipGlyphRule(
+    val id: String = UUID.randomUUID().toString(),
+    val matchText: String,
+    val sequenceId: String,
+    val sequenceName: String,
+    val isComposerSequence: Boolean = true
+)
+
+/**
+ * Detection strategy for the rear Strip B Recording Indicator tally light.
+ */
+enum class RecordingDetectionMode(val label: String, val subtitle: String) {
+    VIDEO_ONLY("Video Only", "Camera + Audio (Video Recording)"),
+    CAMERA_ACTIVE("Camera Active", "Camera Active Only"),
+    VIDEO_AND_VOICE("Video + Voice", "Video + Voice Recordings")
+}
+
+/**
+ * Camcorder tally blink curve for the selected Strip B pixel(s).
+ */
+enum class RecordingBlinkStyle(val label: String, val subtitle: String) {
+    SMOOTH_PULSE("Smooth Pulse", "Cinematic fade 0 → max → 0 (~1.1s)"),
+    CRISP_TALLY("Crisp Tally", "Sharp camcorder on/off blink")
+}
+
+/**
+ * Target selector constants for Strip B (`B1–B5` → SDK indices `31..35`).
+ */
+object RecordingIndicatorDefaults {
+    const val FULL_B_STRIP = -1
+    const val DEFAULT_PIXEL = 33 // B3 center pixel
+    const val DEFAULT_BRIGHTNESS = 0.85f
 }
 
 /**

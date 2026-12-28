@@ -4,12 +4,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.RingtoneManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +45,8 @@ import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Upload
@@ -68,6 +73,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -76,6 +82,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glyphstudio.app.GlyphStudioApp
 import com.glyphstudio.app.data.ComposerHit
+import com.glyphstudio.app.data.QrDropPayload
+import com.glyphstudio.app.data.QrPatternCodec
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
 import com.glyphstudio.app.ui.components.MinimalTabRow
@@ -168,6 +176,66 @@ private fun RingtoneSequencerContent(app: GlyphStudioApp) {
     var showImportDialog by remember { mutableStateOf(false) }
     var importJson by remember { mutableStateOf("") }
     var showResetDialog by remember { mutableStateOf(false) }
+    var showQrExportDialog by remember { mutableStateOf(false) }
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var qrSubtitle by remember { mutableStateOf("") }
+    var showQrScanDialog by remember { mutableStateOf(false) }
+
+    val handleQrBitmap: (Bitmap?) -> Unit = { bmp ->
+        if (bmp != null) {
+            QrPatternCodec.scanBitmap(bmp)
+                .onSuccess { raw ->
+                    QrPatternCodec.decodePayload(raw)
+                        .onSuccess { payload ->
+                            when (payload) {
+                                is QrDropPayload.StaticFrame -> {
+                                    app.stopActiveGenerators(clearHardware = false)
+                                    app.glyphController.setChannels(payload.channels)
+                                    Toast.makeText(context, "QR 36-pixel pattern applied", Toast.LENGTH_SHORT).show()
+                                }
+
+                                is QrDropPayload.Sequence -> {
+                                    app.stopActiveGenerators(clearHardware = false)
+                                    engine.loadSequence(payload.sequence, autoPlay = false)
+                                    scope.launch { app.animationStore.upsertComposerSequence(payload.sequence) }
+                                    Toast.makeText(context, "QR sequence \"${payload.sequence.name}\" imported", Toast.LENGTH_SHORT).show()
+                                }
+
+                                is QrDropPayload.Animation -> {
+                                    scope.launch {
+                                        app.animationStore.upsertAnimation(payload.animation)
+                                        app.stopActiveGenerators(clearHardware = false)
+                                        app.playbackEngine.play(payload.animation)
+                                    }
+                                    Toast.makeText(context, "QR animation \"${payload.animation.name}\" playing", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            showQrScanDialog = false
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(context, "Invalid QR payload: ${err.message}", Toast.LENGTH_LONG).show()
+                        }
+                }
+                .onFailure {
+                    Toast.makeText(context, "No QR code found in image", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
+
+    val qrCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bmp -> handleQrBitmap(bmp) }
+
+    val qrGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val bmp = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+            handleQrBitmap(bmp)
+        }
+    }
 
     val openAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -581,6 +649,52 @@ private fun RingtoneSequencerContent(app: GlyphStudioApp) {
                     )
                 }
 
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconActionPill(
+                        icon = Icons.Outlined.QrCode2,
+                        label = "QR Seq",
+                        onClick = {
+                            QrPatternCodec.encodeSequence(sequence)
+                                .onSuccess { payload ->
+                                    QrPatternCodec.renderQrBitmap(payload)
+                                        .onSuccess { bmp ->
+                                            qrBitmap = bmp
+                                            qrSubtitle = "${sequence.name} (${sequence.hits.size} hits)"
+                                            showQrExportDialog = true
+                                        }
+                                        .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
+                                }
+                                .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconActionPill(
+                        icon = Icons.Outlined.QrCode2,
+                        label = "QR Frame",
+                        onClick = {
+                            val payload = QrPatternCodec.encodeFrame(liveFrame)
+                            QrPatternCodec.renderQrBitmap(payload)
+                                .onSuccess { bmp ->
+                                    qrBitmap = bmp
+                                    qrSubtitle = "36-pixel snapshot (GPF1)"
+                                    showQrExportDialog = true
+                                }
+                                .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconActionPill(
+                        icon = Icons.Outlined.QrCodeScanner,
+                        label = "Scan QR",
+                        onClick = { showQrScanDialog = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 if (savedSequences.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -797,6 +911,100 @@ private fun RingtoneSequencerContent(app: GlyphStudioApp) {
             dismissButton = {
                 TextButton(onClick = { showImportDialog = false }) {
                     Text("CANCEL", color = TextSecondary, fontFamily = FontFamily.Monospace)
+                }
+            }
+        )
+    }
+
+    if (showQrExportDialog && qrBitmap != null) {
+        AlertDialog(
+            onDismissRequest = { showQrExportDialog = false },
+            containerColor = SurfaceElevated,
+            title = {
+                Text(
+                    text = "QR Pattern Drop",
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 17.sp,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(224.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White)
+                            .padding(10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = qrBitmap!!.asImageBitmap(),
+                            contentDescription = "GlyphStudio QR code",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Text(
+                        text = qrSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = "Scan from another Phone (3a) via Composer → Scan QR.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQrExportDialog = false }) {
+                    Text("Done", color = GlyphWhite)
+                }
+            }
+        )
+    }
+
+    if (showQrScanDialog) {
+        AlertDialog(
+            onDismissRequest = { showQrScanDialog = false },
+            containerColor = SurfaceElevated,
+            title = {
+                Text(
+                    text = "Scan QR Pattern",
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 17.sp,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Decode a GPF1 frame, GPS1 sequence, or GPA1 animation from another Phone (3a).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    StudioActionButton(
+                        label = "Take Photo of QR",
+                        primary = true,
+                        onClick = { qrCameraLauncher.launch(null) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    StudioActionButton(
+                        label = "Pick QR Image",
+                        onClick = { qrGalleryLauncher.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQrScanDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
                 }
             }
         )

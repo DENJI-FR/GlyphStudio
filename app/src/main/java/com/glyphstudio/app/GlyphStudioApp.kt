@@ -3,27 +3,39 @@ package com.glyphstudio.app
 import android.app.Application
 import com.glyphstudio.app.data.AnimationStore
 import com.glyphstudio.app.data.QuickTileMode
+import com.glyphstudio.app.data.RecordingBlinkStyle
+import com.glyphstudio.app.data.RecordingIndicatorDefaults
 import com.glyphstudio.app.engine.AudioVisualizerEngine
 import com.glyphstudio.app.engine.ComposerEngine
+import com.glyphstudio.app.engine.FlexEngine
 import com.glyphstudio.app.engine.PhysicsEngine
 import com.glyphstudio.app.engine.PlayEngine
 import com.glyphstudio.app.engine.PlaybackEngine
+import com.glyphstudio.app.engine.SystemFeedbackEngine
 import com.glyphstudio.app.engine.UtilityEngine
 import com.glyphstudio.app.glyph.GlyphController
 import com.glyphstudio.app.service.GlyphQuickTileService
+import com.glyphstudio.app.service.RecordingIndicatorService
 import com.glyphstudio.app.toys.GlyphToysEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * Shared Application container keeping a single hardware Glyph session, store, and real-time engines
- * across Activity tabs, the Glyph3A Quick Settings Tile, and Glance Home-Screen Widget.
+ * across Activity tabs, the Glyph3A Quick Settings Tile, Notification Listener, JarvisAgent bridge,
+ * Recording Indicator Service, and Glance Home-Screen Widget.
  */
 class GlyphStudioApp : Application() {
 
@@ -47,6 +59,14 @@ class GlyphStudioApp : Application() {
         private set
     lateinit var utilityEngine: UtilityEngine
         private set
+    lateinit var flexEngine: FlexEngine
+        private set
+    lateinit var systemFeedbackEngine: SystemFeedbackEngine
+        private set
+
+    private var indicatorPreviewJob: Job? = null
+    private val _isIndicatorPreviewRunning = MutableStateFlow(false)
+    val isIndicatorPreviewRunning: StateFlow<Boolean> = _isIndicatorPreviewRunning.asStateFlow()
 
     private val _quickTileActiveMode = MutableStateFlow<QuickTileMode?>(null)
     val quickTileActiveMode: StateFlow<QuickTileMode?> = _quickTileActiveMode.asStateFlow()
@@ -62,10 +82,53 @@ class GlyphStudioApp : Application() {
         audioVisualizerEngine = AudioVisualizerEngine(appScope, glyphController)
         playEngine = PlayEngine(appScope, glyphController)
         utilityEngine = UtilityEngine(this, appScope, glyphController)
+        flexEngine = FlexEngine(this, appScope, glyphController)
+        systemFeedbackEngine = SystemFeedbackEngine(
+            context = this,
+            scope = appScope,
+            glyphController = glyphController,
+            animationStore = animationStore,
+            onPlayComposerSequence = { seqId ->
+                appScope.launch {
+                    val seq = animationStore.composerSequencesFlow.first().find { it.id == seqId }
+                    if (seq != null) {
+                        stopActiveGenerators(clearHardware = false)
+                        composerEngine.loadSequence(seq, autoPlay = true)
+                    }
+                }
+                true
+            },
+            onPlayAnimationPreset = { animId ->
+                appScope.launch {
+                    val anim = animationStore.animationsFlow.first().find { it.id == animId }
+                    if (anim != null) {
+                        stopActiveGenerators(clearHardware = false)
+                        playbackEngine.play(anim)
+                    }
+                }
+                true
+            }
+        )
 
         appScope.launch {
             val savedBrightness = animationStore.masterBrightnessFlow.first()
             glyphController.setMasterBrightness(savedBrightness)
+            flexEngine.setSoftboxBrightness(animationStore.softboxBrightnessFlow.first())
+            if (animationStore.bedsideModeEnabledFlow.first()) {
+                flexEngine.setBedsideEnabled(true)
+            }
+            if (animationStore.volumeMirrorEnabledFlow.first()) {
+                systemFeedbackEngine.setVolumeMirrorEnabled(true)
+            }
+            if (animationStore.flipFocusEnabledFlow.first()) {
+                utilityEngine.setFlipToGlyphEnabled(true)
+            }
+            if (animationStore.recIndicatorEnabledFlow.first() &&
+                glyphController.isHardwarePhone3a &&
+                RecordingIndicatorService.hasNotificationPermission(this@GlyphStudioApp)
+            ) {
+                RecordingIndicatorService.start(this@GlyphStudioApp)
+            }
         }
     }
 
@@ -77,11 +140,126 @@ class GlyphStudioApp : Application() {
     fun isQuickTileActive(): Boolean = _quickTileActiveMode.value != null
 
     /**
+     * Priority guard for [RecordingIndicatorService]: returns `true` whenever Torch, Visualizer,
+     * Composer, Toys, Animations, Quick Tile, or any foreground effect owns the Glyph LEDs so the
+     * background tally light never interrupts or overwrites an active session.
+     */
+    fun isPrioritySessionActiveForIndicator(): Boolean {
+        return glyphController.torchEnabled.value ||
+            audioVisualizerEngine.isRunning.value ||
+            composerEngine.isPlaying.value ||
+            composerEngine.isRecording.value ||
+            playbackEngine.isPlaying.value ||
+            glyphToysEngine.activeToy.value != null ||
+            isQuickTileActive() ||
+            systemFeedbackEngine.thermalAlertActive.value ||
+            flexEngine.radarRunning.value ||
+            flexEngine.shutterRunning.value ||
+            flexEngine.softboxActive.value ||
+            utilityEngine.batteryGaugeActive.value ||
+            utilityEngine.timerRunning.value ||
+            physicsEngine.isRunning.value ||
+            _isIndicatorPreviewRunning.value
+    }
+
+    /**
+     * Flashes a single Strip B pixel (`31..35`) or `Full B Strip` (`-1`) for ~1 second so the user
+     * can easily locate the exact segment to place translucent red film over.
+     */
+    fun flashIndicatorPixel(
+        pixel: Int,
+        brightness: Float = RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS
+    ) {
+        if (glyphController.torchEnabled.value || audioVisualizerEngine.isRunning.value ||
+            composerEngine.isPlaying.value || composerEngine.isRecording.value
+        ) {
+            return
+        }
+        indicatorPreviewJob?.cancel()
+        glyphController.init()
+        _isIndicatorPreviewRunning.value = true
+        indicatorPreviewJob = appScope.launch {
+            try {
+                RecordingIndicatorService.pushStripBFrame(this@GlyphStudioApp, pixel, brightness)
+                delay(1_000L)
+                RecordingIndicatorService.pushStripBFrame(this@GlyphStudioApp, pixel, 0f)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _isIndicatorPreviewRunning.value = false
+            }
+        }
+    }
+
+    /**
+     * Runs a 3-second preview of the selected Recording Indicator blink style on Strip B.
+     */
+    fun testIndicatorBlink(
+        pixel: Int,
+        style: RecordingBlinkStyle,
+        brightness: Float
+    ) {
+        stopActiveGenerators(clearHardware = false)
+        indicatorPreviewJob?.cancel()
+        glyphController.init()
+        _isIndicatorPreviewRunning.value = true
+        indicatorPreviewJob = appScope.launch {
+            try {
+                val maxBri = brightness.coerceIn(0.10f, 1.0f)
+                val endAt = System.currentTimeMillis() + 3_000L
+                val startMs = System.currentTimeMillis()
+                when (style) {
+                    RecordingBlinkStyle.SMOOTH_PULSE -> {
+                        val periodMs = 1_100L
+                        while (isActive && System.currentTimeMillis() < endAt) {
+                            val elapsed = (System.currentTimeMillis() - startMs) % periodMs
+                            val phase = (elapsed.toFloat() / periodMs.toFloat()) * 2f * PI.toFloat()
+                            val wave = ((sin(phase - (PI.toFloat() / 2f)) + 1f) * 0.5f).coerceIn(0f, 1f)
+                            RecordingIndicatorService.pushStripBFrame(this@GlyphStudioApp, pixel, wave * maxBri)
+                            delay(33L)
+                        }
+                    }
+
+                    RecordingBlinkStyle.CRISP_TALLY -> {
+                        while (isActive && System.currentTimeMillis() < endAt) {
+                            RecordingIndicatorService.pushStripBFrame(this@GlyphStudioApp, pixel, maxBri)
+                            delay(500L)
+                            if (System.currentTimeMillis() >= endAt) break
+                            RecordingIndicatorService.pushStripBFrame(this@GlyphStudioApp, pixel, 0f)
+                            delay(500L)
+                        }
+                    }
+                }
+                RecordingIndicatorService.pushStripBFrame(this@GlyphStudioApp, pixel, 0f)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _isIndicatorPreviewRunning.value = false
+            }
+        }
+    }
+
+    fun stopIndicatorPreview() {
+        indicatorPreviewJob?.cancel()
+        indicatorPreviewJob = null
+        _isIndicatorPreviewRunning.value = false
+    }
+
+    fun shouldKeepHardwareAliveInBackground(): Boolean {
+        return glyphController.torchEnabled.value ||
+            isQuickTileActive() ||
+            flexEngine.isBedsideHoldingHardware() ||
+            systemFeedbackEngine.thermalAlertActive.value ||
+            RecordingIndicatorService.isServiceRunning.value
+    }
+
+    /**
      * Stops any currently running dynamic LED generator (animation, composer, toys, physics, audio,
-     * play extras, or utility gauge) before starting another so they never contend over the
-     * 36 Glyph channels.
+     * play extras, utility gauges, or flex effects) before starting another so they never contend
+     * over the 36 Glyph channels.
      */
     fun stopActiveGenerators(clearHardware: Boolean = false) {
+        stopIndicatorPreview()
         playbackEngine.stop(clearHardware = false)
         composerEngine.stop(clearHardware = false)
         glyphToysEngine.stop(clearHardware = false)
@@ -89,29 +267,36 @@ class GlyphStudioApp : Application() {
         audioVisualizerEngine.stop(clearHardware = false)
         playEngine.stopAll(clearHardware = false)
         utilityEngine.stopAll(clearHardware = false)
+        flexEngine.stopForegroundOnly(clearHardware = false)
+        systemFeedbackEngine.stopTransient(clearHardware = false)
         if (clearHardware) {
             _quickTileActiveMode.value = null
+            flexEngine.setBedsidePreview(false)
+            systemFeedbackEngine.stopThermalAlert(clearHardware = false)
             glyphController.turnOff(force = true)
             GlyphQuickTileService.requestUpdate(this)
         }
     }
 
     /**
-     * Always stops foreground-only sensor/game/toy loops during `onPause()`, while allowing Torch or
-     * a Quick Settings Tile-launched mode to keep running cleanly in the background.
+     * Always stops foreground-only sensor/game/toy/radar/shutter loops during `onPause()`,
+     * while allowing Torch, Quick Settings Tile, Bedside Charging, Thermal Alert, or the
+     * Recording Indicator Service to remain active cleanly.
      */
     fun pauseForegroundOnlyEngines() {
+        stopIndicatorPreview()
         physicsEngine.stop(clearHardware = false)
         playEngine.stopAll(clearHardware = false)
         utilityEngine.stopAll(clearHardware = false)
+        flexEngine.stopForegroundOnly(clearHardware = false)
         if (_quickTileActiveMode.value != QuickTileMode.GLYPH_TOYS) {
             glyphToysEngine.stop(clearHardware = false)
         }
-        val keepAlive = glyphController.torchEnabled.value || isQuickTileActive()
-        if (!keepAlive) {
+        if (!shouldKeepHardwareAliveInBackground()) {
             playbackEngine.stop(clearHardware = false)
             composerEngine.stop(clearHardware = false)
             audioVisualizerEngine.stop(clearHardware = false)
+            systemFeedbackEngine.stopTransient(clearHardware = false)
             glyphController.pause()
         }
     }

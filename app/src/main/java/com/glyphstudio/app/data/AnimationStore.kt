@@ -45,6 +45,18 @@ class AnimationStore(private val context: Context) {
         val REACTION_BEST_MS = longPreferencesKey("reaction_best_ms")
         val MASTER_BRIGHTNESS = floatPreferencesKey("master_brightness")
         val LIVE_HARDWARE_SYNC = booleanPreferencesKey("live_hardware_sync")
+        val VOLUME_MIRROR_ENABLED = booleanPreferencesKey("volume_mirror_enabled")
+        val NOTIF_PROGRESS_ENABLED = booleanPreferencesKey("notif_progress_enabled")
+        val VIP_RULES_JSON = stringPreferencesKey("vip_rules_json")
+        val JARVIS_BRIDGE_ENABLED = booleanPreferencesKey("jarvis_bridge_enabled")
+        val BEDSIDE_MODE_ENABLED = booleanPreferencesKey("bedside_mode_enabled")
+        val FLIP_FOCUS_ENABLED = booleanPreferencesKey("flip_focus_enabled")
+        val SOFTBOX_BRIGHTNESS = floatPreferencesKey("softbox_brightness")
+        val REC_INDICATOR_ENABLED = booleanPreferencesKey("rec_indicator_enabled")
+        val REC_INDICATOR_PIXEL = intPreferencesKey("rec_indicator_pixel")
+        val REC_INDICATOR_STYLE = stringPreferencesKey("rec_indicator_style")
+        val REC_INDICATOR_BRIGHTNESS = floatPreferencesKey("rec_indicator_brightness")
+        val REC_INDICATOR_MODE = stringPreferencesKey("rec_indicator_mode")
     }
 
     val animationsFlow: Flow<List<GlyphAnimation>> = context.glyphDataStore.data.map { prefs ->
@@ -112,6 +124,64 @@ class AnimationStore(private val context: Context) {
 
     val liveHardwareSyncFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
         prefs[Keys.LIVE_HARDWARE_SYNC] ?: true
+    }
+
+    val volumeMirrorEnabledFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.VOLUME_MIRROR_ENABLED] ?: false
+    }
+
+    val notifProgressEnabledFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.NOTIF_PROGRESS_ENABLED] ?: false
+    }
+
+    val vipRulesFlow: Flow<List<VipGlyphRule>> = context.glyphDataStore.data.map { prefs ->
+        val raw = prefs[Keys.VIP_RULES_JSON]
+        if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching { json.decodeFromString<List<VipGlyphRule>>(raw) }
+                .getOrDefault(emptyList())
+        }
+    }
+
+    val jarvisBridgeEnabledFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.JARVIS_BRIDGE_ENABLED] ?: true
+    }
+
+    val bedsideModeEnabledFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.BEDSIDE_MODE_ENABLED] ?: false
+    }
+
+    val flipFocusEnabledFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.FLIP_FOCUS_ENABLED] ?: false
+    }
+
+    val softboxBrightnessFlow: Flow<Float> = context.glyphDataStore.data.map { prefs ->
+        (prefs[Keys.SOFTBOX_BRIGHTNESS] ?: 0.70f).coerceIn(0.10f, 1.0f)
+    }
+
+    val recIndicatorEnabledFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.REC_INDICATOR_ENABLED] ?: false
+    }
+
+    val recIndicatorPixelFlow: Flow<Int> = context.glyphDataStore.data.map { prefs ->
+        val raw = prefs[Keys.REC_INDICATOR_PIXEL] ?: RecordingIndicatorDefaults.DEFAULT_PIXEL
+        if (raw == RecordingIndicatorDefaults.FULL_B_STRIP || raw in 31..35) raw
+        else RecordingIndicatorDefaults.DEFAULT_PIXEL
+    }
+
+    val recIndicatorStyleFlow: Flow<RecordingBlinkStyle> = context.glyphDataStore.data.map { prefs ->
+        val raw = prefs[Keys.REC_INDICATOR_STYLE]
+        RecordingBlinkStyle.entries.find { it.name == raw } ?: RecordingBlinkStyle.SMOOTH_PULSE
+    }
+
+    val recIndicatorBrightnessFlow: Flow<Float> = context.glyphDataStore.data.map { prefs ->
+        (prefs[Keys.REC_INDICATOR_BRIGHTNESS] ?: RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS).coerceIn(0.10f, 1.0f)
+    }
+
+    val recIndicatorModeFlow: Flow<RecordingDetectionMode> = context.glyphDataStore.data.map { prefs ->
+        val raw = prefs[Keys.REC_INDICATOR_MODE]
+        RecordingDetectionMode.entries.find { it.name == raw } ?: RecordingDetectionMode.VIDEO_ONLY
     }
 
     suspend fun saveAnimations(list: List<GlyphAnimation>) {
@@ -349,6 +419,110 @@ class AnimationStore(private val context: Context) {
     suspend fun setActiveToyIndex(index: Int) {
         context.glyphDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_TOY_INDEX] = index.coerceIn(0, GlyphToyType.entries.lastIndex)
+        }
+    }
+
+    suspend fun setVolumeMirrorEnabled(enabled: Boolean) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.VOLUME_MIRROR_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setNotifProgressEnabled(enabled: Boolean) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.NOTIF_PROGRESS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun upsertVipRule(rule: VipGlyphRule) {
+        val current = vipRulesFlow.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == rule.id }
+        if (idx >= 0) current[idx] = rule else current.add(0, rule)
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.VIP_RULES_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun deleteVipRule(id: String) {
+        val current = vipRulesFlow.first().filterNot { it.id == id }
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.VIP_RULES_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun setJarvisBridgeEnabled(enabled: Boolean) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.JARVIS_BRIDGE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setBedsideModeEnabled(enabled: Boolean) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.BEDSIDE_MODE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setFlipFocusEnabled(enabled: Boolean) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.FLIP_FOCUS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSoftboxBrightness(value: Float) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.SOFTBOX_BRIGHTNESS] = value.coerceIn(0.10f, 1.0f)
+        }
+    }
+
+    suspend fun setRecIndicatorEnabled(enabled: Boolean) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.REC_INDICATOR_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setRecIndicatorPixel(pixel: Int) {
+        val valid = if (pixel == RecordingIndicatorDefaults.FULL_B_STRIP || pixel in 31..35) {
+            pixel
+        } else {
+            RecordingIndicatorDefaults.DEFAULT_PIXEL
+        }
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.REC_INDICATOR_PIXEL] = valid
+        }
+    }
+
+    suspend fun setRecIndicatorStyle(style: RecordingBlinkStyle) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.REC_INDICATOR_STYLE] = style.name
+        }
+    }
+
+    suspend fun setRecIndicatorBrightness(value: Float) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.REC_INDICATOR_BRIGHTNESS] = value.coerceIn(0.10f, 1.0f)
+        }
+    }
+
+    suspend fun setRecIndicatorMode(mode: RecordingDetectionMode) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.REC_INDICATOR_MODE] = mode.name
+        }
+    }
+
+    suspend fun resetSystemFeedbackSettings() {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.VOLUME_MIRROR_ENABLED] = false
+            prefs[Keys.NOTIF_PROGRESS_ENABLED] = false
+            prefs[Keys.JARVIS_BRIDGE_ENABLED] = true
+            prefs[Keys.BEDSIDE_MODE_ENABLED] = false
+            prefs[Keys.FLIP_FOCUS_ENABLED] = false
+            prefs[Keys.SOFTBOX_BRIGHTNESS] = 0.70f
+            prefs[Keys.REC_INDICATOR_ENABLED] = false
+            prefs[Keys.REC_INDICATOR_PIXEL] = RecordingIndicatorDefaults.DEFAULT_PIXEL
+            prefs[Keys.REC_INDICATOR_STYLE] = RecordingBlinkStyle.SMOOTH_PULSE.name
+            prefs[Keys.REC_INDICATOR_BRIGHTNESS] = RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS
+            prefs[Keys.REC_INDICATOR_MODE] = RecordingDetectionMode.VIDEO_ONLY.name
+            prefs.remove(Keys.VIP_RULES_JSON)
         }
     }
 

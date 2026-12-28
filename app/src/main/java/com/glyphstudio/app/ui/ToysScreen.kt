@@ -169,7 +169,7 @@ fun ToysScreen(app: GlyphStudioApp) {
             val isThisActive = activeToy == toy
             val preview = remember(toy) { engine.previewFrame(toy) }
 
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(22.dp))
@@ -179,132 +179,183 @@ fun ToysScreen(app: GlyphStudioApp) {
                         color = if (isThisActive) HairlineBorder else HairlineSubtle,
                         shape = RoundedCornerShape(22.dp)
                     )
-                    .padding(horizontal = 20.dp, vertical = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Card Top Meta
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "0${page + 1} / 0${toys.size}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = TextMuted
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isThisActive) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(NothingRed)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Live",
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 11.sp,
-                                color = NothingRed
-                            )
-                        } else if (toy.usesSensor) {
-                            Text(
-                                text = "Motion",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = TextMuted
-                            )
+                    // Card Top Meta
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "0${page + 1} / 0${toys.size}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = TextMuted
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isThisActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(NothingRed)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Live",
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 11.sp,
+                                    color = NothingRed
+                                )
+                            } else if (toy.usesSensor) {
+                                Text(
+                                    text = "Motion",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = TextMuted
+                                )
+                            }
                         }
                     }
-                }
 
-                // Floating Phone (3a) rear camera visor preview / live mirror
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .clickable {
-                            if (isThisActive && toy.actionLabel != null) {
-                                engine.triggerAction()
-                            } else if (!isThisActive) {
-                                app.stopActiveGenerators(clearHardware = false)
-                                engine.start(toy)
-                                scope.launch { app.animationStore.setActiveToyIndex(page) }
+                    // Floating Phone (3a) rear camera visor preview / live mirror
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .clickable {
+                                if (isThisActive && toy.actionLabel != null) {
+                                    engine.triggerAction()
+                                } else if (!isThisActive) {
+                                    app.stopActiveGenerators(clearHardware = false)
+                                    engine.start(toy)
+                                    scope.launch { app.animationStore.setActiveToyIndex(page) }
+                                }
                             }
+                    ) {
+                        GlyphRingCanvas(
+                            frame = if (isThisActive) liveFrame else preview,
+                            modifier = Modifier.fillMaxWidth(0.86f),
+                            masterBrightness = if (isThisActive) masterBrightness else 0.9f,
+                            showCameraModule = true,
+                            showArcGuides = false
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        // Big live readout when active
+                        if (isThisActive && headlineValue.isNotBlank()) {
+                            Text(
+                                text = headlineValue,
+                                style = MaterialTheme.typography.displaySmall,
+                                color = when {
+                                    toy == GlyphToyType.SPIRIT_LEVEL && levelLocked -> GlyphWhite
+                                    toy == GlyphToyType.LIE_DETECTOR && headlineValue == "LIE" -> NothingRed
+                                    else -> TextPrimary
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
                         }
-                ) {
-                    GlyphRingCanvas(
-                        frame = if (isThisActive) liveFrame else preview,
-                        modifier = Modifier.fillMaxWidth(0.86f),
-                        masterBrightness = if (isThisActive) masterBrightness else 0.9f,
-                        showCameraModule = true,
-                        showArcGuides = false
-                    )
 
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    // Big live readout when active
-                    if (isThisActive && headlineValue.isNotBlank()) {
                         Text(
-                            text = headlineValue,
-                            style = MaterialTheme.typography.displaySmall,
-                            color = if (toy == GlyphToyType.SPIRIT_LEVEL && levelLocked) {
-                                GlyphWhite
-                            } else {
-                                TextPrimary
-                            }
+                            text = toy.title,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 21.sp),
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                    }
-
-                    Text(
-                        text = toy.title,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 21.sp),
-                        color = TextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (isThisActive) statusText else toy.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                // Card Action Bar
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isThisActive && toy.actionLabel != null) {
-                        StudioActionButton(
-                            label = toy.actionLabel,
-                            primary = true,
-                            enabled = !isBusy,
-                            onClick = { engine.triggerAction() },
-                            modifier = Modifier.weight(1f)
+                        Text(
+                            text = if (isThisActive) statusText else toy.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
                         )
                     }
 
-                    StudioActionButton(
-                        label = if (isThisActive) "Stop" else "Activate",
-                        primary = !isThisActive,
-                        onClick = {
-                            if (isThisActive) {
-                                app.setQuickTileActiveMode(null)
-                                engine.stop(clearHardware = true)
-                            } else {
-                                app.stopActiveGenerators(clearHardware = false)
-                                engine.start(toy)
-                                scope.launch { app.animationStore.setActiveToyIndex(page) }
+                    // Card Action Bar (plus Air-Drum manual pads when active)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (isThisActive && toy == GlyphToyType.AIR_DRUM) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StudioActionButton(
+                                    label = "Kick · C",
+                                    onClick = { engine.triggerDrumHit(com.glyphstudio.app.toys.DrumPad.KICK) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StudioActionButton(
+                                    label = "Snare · A",
+                                    onClick = { engine.triggerDrumHit(com.glyphstudio.app.toys.DrumPad.SNARE) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StudioActionButton(
+                                    label = "Hat · B",
+                                    onClick = { engine.triggerDrumHit(com.glyphstudio.app.toys.DrumPad.HI_HAT) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
-                        },
-                        modifier = Modifier.weight(1f)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (isThisActive && toy.actionLabel != null && toy != GlyphToyType.AIR_DRUM) {
+                                StudioActionButton(
+                                    label = toy.actionLabel,
+                                    primary = true,
+                                    enabled = !isBusy,
+                                    onClick = { engine.triggerAction() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            StudioActionButton(
+                                label = if (isThisActive) "Stop" else "Activate",
+                                primary = !isThisActive,
+                                onClick = {
+                                    if (isThisActive) {
+                                        app.setQuickTileActiveMode(null)
+                                        engine.stop(clearHardware = true)
+                                    } else {
+                                        app.stopActiveGenerators(clearHardware = false)
+                                        engine.start(toy)
+                                        scope.launch { app.animationStore.setActiveToyIndex(page) }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // Invisible secret corner overrides for Lie Detector:
+                // Top-left corner = TRUTH, Top-right corner = LIE.
+                if (isThisActive && toy == GlyphToyType.LIE_DETECTOR) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .size(width = 76.dp, height = 64.dp)
+                            .clickable {
+                                engine.setLieDetectorOutcome(isTruth = true)
+                            }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(width = 76.dp, height = 64.dp)
+                            .clickable {
+                                engine.setLieDetectorOutcome(isTruth = false)
+                            }
                     )
                 }
             }

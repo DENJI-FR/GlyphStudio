@@ -4,4 +4,7 @@
     <string name="quick_tile_label">Glyph3A</string>
     <string name="widget_label">GlyphStudio Controls</string>
     <string name="widget_description">Toggle Torch, stop Glyph lights, or launch your last preset.</string>
+    <string name="notif_listener_label">Glyph3A System Gauges</string>
+    <string name="rec_indicator_channel_name">Recording Indicator</string>
+    <string name="rec_indicator_notif_title">Glyph Tally Standby</string>
 </resources>

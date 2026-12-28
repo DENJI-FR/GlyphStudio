@@ -3,7 +3,13 @@ package com.glyphstudio.app.engine
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.BatteryManager
+import android.os.VibrationEffect
+import android.os.VibratorManager
 import com.glyphstudio.app.glyph.GlyphController
 import com.glyphstudio.app.glyph.GlyphMapping
 import kotlinx.coroutines.CoroutineScope
@@ -17,17 +23,26 @@ import kotlinx.coroutines.launch
 import kotlin.math.sin
 
 /**
- * Utility engines for Battery Progress Gauge (Arc C `0..19`) and Pomodoro / Focus Countdown Timer.
+ * Utility engines for Battery Progress Gauge (Arc C `0..19`), Pomodoro / Focus Countdown Timer,
+ * and optional Flip-to-Glyph face-down trigger.
  */
 class UtilityEngine(
     context: Context,
     private val scope: CoroutineScope,
     private val glyphController: GlyphController
-) {
+) : SensorEventListener {
     private val appContext = context.applicationContext
+    private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private val accelerometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val vibrator = runCatching {
+        (appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+    }.getOrNull()
 
     private var batteryJob: Job? = null
     private var timerJob: Job? = null
+    private var flipSensorRegistered = false
+    private var faceDownSinceMs = 0L
+    private var flipTriggeredThisDrop = false
 
     private val _batteryPercent = MutableStateFlow(readBattery().first)
     val batteryPercent: StateFlow<Int> = _batteryPercent.asStateFlow()
@@ -47,10 +62,22 @@ class UtilityEngine(
     private val _timerRunning = MutableStateFlow(false)
     val timerRunning: StateFlow<Boolean> = _timerRunning.asStateFlow()
 
+    private val _flipToGlyphEnabled = MutableStateFlow(false)
+    val flipToGlyphEnabled: StateFlow<Boolean> = _flipToGlyphEnabled.asStateFlow()
+
     fun refreshBattery() {
         val (pct, charging) = readBattery()
         _batteryPercent.value = pct
         _isCharging.value = charging
+    }
+
+    fun setFlipToGlyphEnabled(enabled: Boolean) {
+        _flipToGlyphEnabled.value = enabled
+        if (enabled) {
+            registerFlipSensor()
+        } else {
+            unregisterFlipSensor()
+        }
     }
 
     fun startBatteryGauge() {
@@ -135,6 +162,7 @@ class UtilityEngine(
                 // Completion pulse burst!
                 repeat(4) {
                     glyphController.setChannels(FloatArray(GlyphMapping.CHANNEL_COUNT) { 1f })
+                    hapticClick()
                     delay(180L)
                     glyphController.setChannels(FloatArray(GlyphMapping.CHANNEL_COUNT) { 0f })
                     delay(150L)
@@ -165,16 +193,70 @@ class UtilityEngine(
         timerJob?.cancel()
         timerJob = null
         _timerRunning.value = false
+        unregisterFlipSensor()
         if (clearHardware) {
             glyphController.turnOff(force = false)
         }
     }
 
+    fun resumeFlipMonitorIfEnabled() {
+        if (_flipToGlyphEnabled.value) {
+            registerFlipSensor()
+        }
+    }
+
     fun resetToDefaults() {
+        _flipToGlyphEnabled.value = false
         stopAll(clearHardware = true)
         _timerDurationSec.value = 25 * 60
         _timerRemainingSec.value = 25 * 60
         refreshBattery()
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        event ?: return
+        if (!_flipToGlyphEnabled.value) return
+        val az = event.values[2]
+        val now = System.currentTimeMillis()
+        if (az < -7.5f) {
+            if (faceDownSinceMs == 0L) {
+                faceDownSinceMs = now
+            } else if (!flipTriggeredThisDrop && now - faceDownSinceMs >= 1_000L) {
+                flipTriggeredThisDrop = true
+                if (!_timerRunning.value) {
+                    hapticClick()
+                    startTimer()
+                }
+            }
+        } else if (az > -3.0f) {
+            faceDownSinceMs = 0L
+            flipTriggeredThisDrop = false
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun registerFlipSensor() {
+        if (!flipSensorRegistered && accelerometer != null) {
+            flipSensorRegistered = sensorManager.registerListener(
+                this,
+                accelerometer,
+                SensorManager.SENSOR_DELAY_NORMAL
+            )
+        }
+    }
+
+    private fun unregisterFlipSensor() {
+        if (flipSensorRegistered) {
+            sensorManager.unregisterListener(this)
+            flipSensorRegistered = false
+        }
+        faceDownSinceMs = 0L
+        flipTriggeredThisDrop = false
+    }
+
+    private fun hapticClick() {
+        runCatching { vibrator?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)) }
     }
 
     private fun pushCountdownRing(fraction: Float) {

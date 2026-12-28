@@ -11,12 +11,33 @@
     <!-- Crisp haptic feedback ticks for interactive Glyph Toys -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Optional background Recording Indicator Light foreground service (Android 14+ specialUse) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Optional Bluetooth / Wi-Fi Radar Sweep (requested only when starting Radar) -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
     <!-- Optional hardware features -->
     <uses-feature
         android:name="android.hardware.sensor.accelerometer"
         android:required="false" />
     <uses-feature
         android:name="android.hardware.microphone"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.wifi"
         android:required="false" />
 
     <application
@@ -47,7 +68,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Quick Settings Tile ("Glyph3A"): one-tap toggle Visualizer / Torch / Last Recorded Sequence -->
+        <!-- Quick Settings Tile ("Glyph3A"): Cycle Toys / Visualizer / Torch / Last Sequence -->
         <service
             android:name=".service.GlyphQuickTileService"
             android:exported="true"
@@ -58,6 +79,39 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- On-device Notification Listener for ongoing progress bars & VIP sender bindings -->
+        <service
+            android:name=".service.GlyphNotificationListenerService"
+            android:exported="true"
+            android:label="@string/notif_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Background Recording Indicator Light ("tally blink" on Strip B pixels 31..35) -->
+        <service
+            android:name=".service.RecordingIndicatorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Monitors camera and audio recording availability to blink a rear Strip B Glyph tally LED while recording." />
+        </service>
+
+        <!-- Local JarvisAgent Telemetry Bridge Receiver -->
+        <receiver
+            android:name=".receiver.JarvisGlyphBridgeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.glyphstudio.app.action.TTS_LEVEL" />
+                <action android:name="com.glyphstudio.app.action.PLAY_SEQUENCE" />
+                <action android:name="com.glyphstudio.app.action.THERMAL_ALERT" />
+                <action android:name="com.glyphstudio.app.action.CLEAR" />
+            </intent-filter>
+        </receiver>
 
         <!-- Glance Home-Screen Widget -->
         <receiver
