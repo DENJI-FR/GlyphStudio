@@ -527,21 +527,20 @@ class RecordingIndicatorService : Service() {
         }
 
         /**
-         * Builds and pushes an absolute 36-channel frame illuminating ONLY the selected Strip B
-         * pixel (`31..35`) or all 5 Strip B segments when [pixel] == [RecordingIndicatorDefaults.FULL_B_STRIP].
+         * Builds and pushes an absolute 36-channel frame illuminating either a single Strip B
+         * pixel (`31..35`) or all 5 Strip B segments together (`31, 32, 33, 34, 35`) in one
+         * atomic `setChannels` call when [pixel] == [RecordingIndicatorDefaults.FULL_B_STRIP].
          */
         fun pushStripBFrame(app: GlyphStudioApp, pixel: Int, level: Float) {
             val clamped = level.coerceIn(0f, 1f)
             val frame = FloatArray(GlyphMapping.CHANNEL_COUNT)
             if (clamped > 0f) {
-                if (pixel == RecordingIndicatorDefaults.FULL_B_STRIP) {
+                if (pixel == RecordingIndicatorDefaults.FULL_B_STRIP || pixel !in GlyphMapping.B_RANGE) {
                     for (idx in GlyphMapping.B_RANGE) {
                         frame[idx] = clamped
                     }
-                } else if (pixel in GlyphMapping.B_RANGE) {
-                    frame[pixel] = clamped
                 } else {
-                    frame[RecordingIndicatorDefaults.DEFAULT_PIXEL] = clamped
+                    frame[pixel] = clamped
                 }
             }
             app.glyphController.setChannels(frame)

@@ -259,7 +259,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                     recBlinking -> "Recording — Strip B tally blinking"
                     recYielding -> "Recording detected — yielding to active session"
                     recServiceRunning || recEnabled -> "Standing by (${recMode.label})"
-                    else -> "Off · Strip B single-pixel tally"
+                    else -> "Off · Full Strip B tally (31–35)"
                 }
                 val briPct = (recBrightness * 100f).roundToInt()
 

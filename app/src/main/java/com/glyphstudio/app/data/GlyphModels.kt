@@ -253,7 +253,7 @@ enum class RecordingBlinkStyle(val label: String, val subtitle: String) {
  */
 object RecordingIndicatorDefaults {
     const val FULL_B_STRIP = -1
-    const val DEFAULT_PIXEL = 33 // B3 center pixel
+    const val DEFAULT_PIXEL = FULL_B_STRIP // Full Strip B (indices 31..35)
     const val DEFAULT_BRIGHTNESS = 0.85f
 }
 
