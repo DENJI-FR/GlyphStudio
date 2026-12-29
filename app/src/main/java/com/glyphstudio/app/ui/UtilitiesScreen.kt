@@ -159,9 +159,8 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
     val recRearCamOpen by RecordingIndicatorService.isRearCameraOpen.collectAsState()
     val recMicActive by RecordingIndicatorService.isMicActive.collectAsState()
     val recNothingCamActive by RecordingIndicatorService.isNothingCameraActive.collectAsState()
-    val recLastCamId by RecordingIndicatorService.lastUnavailableCameraId.collectAsState()
-    val recLastCamFacing by RecordingIndicatorService.lastCameraFacing.collectAsState()
-    val recActiveBackIds by RecordingIndicatorService.activeUnavailableBackIds.collectAsState()
+    val recLastCameraEvent by RecordingIndicatorService.lastCameraEvent.collectAsState()
+    val recActiveCamIds by RecordingIndicatorService.activeCamIds.collectAsState()
     val recBlinking by RecordingIndicatorService.isBlinking.collectAsState()
     val recYielding by RecordingIndicatorService.isYieldingToPriority.collectAsState()
     val recPreviewRunning by app.isIndicatorPreviewRunning.collectAsState()
@@ -340,7 +339,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Mic Active: $recMicActive",
+                                    text = "micActive: $recMicActive",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
                                     color = if (recMicActive) TextPrimary else TextMuted
@@ -352,15 +351,24 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                     color = if (recBlinking || recPreviewRunning) NothingRed else TextMuted
                                 )
                             }
+                            Text(
+                                text = "lastCameraEvent: $recLastCameraEvent",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = if (recLastCameraEvent != "NONE") TextPrimary else TextMuted
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Last Cam ID: ${recLastCamId ?: "None"} ($recLastCamFacing)",
+                                    text = "activeCamIds: ${
+                                        if (recActiveCamIds.isEmpty()) "[]"
+                                        else recActiveCamIds.sorted().joinToString(prefix = "[", postfix = "]")
+                                    }",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
-                                    color = if (recLastCamId != null) TextPrimary else TextMuted
+                                    color = if (recActiveCamIds.isNotEmpty()) TextPrimary else TextMuted
                                 )
                                 if (usageAccessGranted) {
                                     Text(
@@ -371,22 +379,13 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                     )
                                 }
                             }
-                            Text(
-                                text = "Active Back IDs: ${
-                                    if (recActiveBackIds.isEmpty()) "None"
-                                    else recActiveBackIds.sorted().joinToString(", ")
-                                }",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = if (recActiveBackIds.isNotEmpty()) TextPrimary else TextMuted
-                            )
                         }
                     }
 
-                    if (recMode == RecordingDetectionMode.VIDEO_ONLY && !usageAccessGranted) {
+                    if ((recMode == RecordingDetectionMode.VIDEO_ONLY || recMode == RecordingDetectionMode.CAMERA_ACTIVE) && !usageAccessGranted) {
                         Spacer(modifier = Modifier.height(8.dp))
                         StudioActionButton(
-                            label = "Enable Usage Access (Nothing Camera)",
+                            label = "Enable Usage Access (Nothing Camera Fallback)",
                             onClick = {
                                 runCatching {
                                     context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
