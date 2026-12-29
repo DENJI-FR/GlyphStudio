@@ -1,7 +1,8 @@
 # GlyphStudio Prebuilt APKs
 
 Direct downloads (`minSdk 34`, `targetSdk 35`, R8-minified, debug-signed with the same keystore so upgrades install in place):
-- **Latest:** `GlyphStudio-v1.7.0.apk` (4.5 MB — First-party Nothing OS UI redesign: strict `#000000` / `#121212` / `#1F1F1F` / `#FFFFFF` / `#808080` / `#D71921` palette, bundled Doto N-Dot + Inter fonts, 4-tab floating pill nav (`Home`, `Create`, `Play`, `Tools`), 2×2 quick tiles, collapsed Diagnostics accordions, and `ModalBottomSheet` configuration drawers)
+- **Latest:** `GlyphStudio-v1.7.1.apk` (4.5 MB — Fixed Nothing Camera video recording blinking once and stopping: BFS 450-node scanner, multi-window fallback, `stateDescription`/`viewId`/`HH:MM:SS` matching, 1.5s/3-miss hysteresis, 700ms heartbeat inside `com.nothing.camera`, and 1s drop-grace hold)
+- Previous: `GlyphStudio-v1.7.0.apk` (4.5 MB — First-party Nothing OS UI redesign: strict `#000000` / `#121212` / `#1F1F1F` / `#FFFFFF` / `#808080` / `#D71921` palette, bundled Doto N-Dot + Inter fonts, 4-tab floating pill nav (`Home`, `Create`, `Play`, `Tools`), 2×2 quick tiles, collapsed Diagnostics accordions, and `ModalBottomSheet` configuration drawers)
 - Previous: `GlyphStudio-v1.6.8.apk` (4.0 MB — Standard Nothing Phone (3a) horizontal triple-lens pill camera bar layout (no 3a Pro circular periscope visor); fixed GlyphController session/binding lifecycle, atomic `setFrameColors` toggles, Torch/brightness session recovery, and added **Reconnect** button on Home)
 - Previous: `GlyphStudio-v1.6.7.apk` (4.0 MB — `Video Only` mode blinks Strip B `31..35` strictly while recording video: requires `micActive` for third-party cameras, and active timer/stop/pause node (300ms throttled, ignoring idle `00:00`) or `micActive` fallback for `com.nothing.camera`, with live `stockRec` + `matchedText` diagnostics)
 - Previous: `GlyphStudio-v1.6.6.apk` (4.0 MB — Lightweight `CameraWatcherAccessibilityService` fallback for `com.nothing.camera`)
