@@ -527,8 +527,12 @@ class RecordingIndicatorService : Service() {
         blinkJob = serviceScope.launch {
             try {
                 // Ensure the Nothing Glyph session is registered, fresh & open on this Service's scope.
-                app.glyphController.ensureSessionOpen()
-                app.glyphController.refreshSessionIfStale(staleAfterMs = 15_000L)
+                runCatching {
+                    app.glyphController.ensureSessionOpen()
+                    app.glyphController.refreshSessionIfStale(staleAfterMs = 15_000L)
+                }.onFailure { err ->
+                    Log.w(TAG, "Initial session check failed in blink loop: ${err.message}")
+                }
 
                 val pixel = currentPixel
                 val style = currentStyle
@@ -546,13 +550,21 @@ class RecordingIndicatorService : Service() {
                                 didWriteHardware = false
                                 return@launch
                             }
-                            if (!app.glyphController.isSessionOpen) {
-                                app.glyphController.ensureSessionOpen()
+                            try {
+                                if (!app.glyphController.isConnected) {
+                                    app.glyphController.ensureSessionOpen()
+                                }
+                                val elapsed = (System.currentTimeMillis() - startMs) % periodMs
+                                val phase = (elapsed.toFloat() / periodMs.toFloat()) * 2f * PI.toFloat()
+                                val wave = ((sin(phase - (PI.toFloat() / 2f)) + 1f) * 0.5f).coerceIn(0f, 1f)
+                                pushStripBFrame(app, pixel, wave * maxBri)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "Recovered from Glyph error on smooth-pulse tick: ${t.message}")
+                                delay(250L)
+                                continue
                             }
-                            val elapsed = (System.currentTimeMillis() - startMs) % periodMs
-                            val phase = (elapsed.toFloat() / periodMs.toFloat()) * 2f * PI.toFloat()
-                            val wave = ((sin(phase - (PI.toFloat() / 2f)) + 1f) * 0.5f).coerceIn(0f, 1f)
-                            pushStripBFrame(app, pixel, wave * maxBri)
                             delay(stepMs)
                         }
                     }
@@ -565,10 +577,16 @@ class RecordingIndicatorService : Service() {
                                 didWriteHardware = false
                                 return@launch
                             }
-                            if (!app.glyphController.isSessionOpen) {
-                                app.glyphController.ensureSessionOpen()
+                            try {
+                                if (!app.glyphController.isConnected) {
+                                    app.glyphController.ensureSessionOpen()
+                                }
+                                pushStripBFrame(app, pixel, maxBri)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "Recovered from Glyph error on crisp-tally ON tick: ${t.message}")
                             }
-                            pushStripBFrame(app, pixel, maxBri)
                             delay(550L)
                             if (app.isPrioritySessionActiveForIndicator()) {
                                 _isYieldingToPriority.value = true
@@ -576,13 +594,24 @@ class RecordingIndicatorService : Service() {
                                 didWriteHardware = false
                                 return@launch
                             }
-                            pushStripBFrame(app, pixel, 0f)
+                            try {
+                                if (!app.glyphController.isConnected) {
+                                    app.glyphController.ensureSessionOpen()
+                                }
+                                pushStripBFrame(app, pixel, 0f)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "Recovered from Glyph error on crisp-tally OFF tick: ${t.message}")
+                            }
                             delay(550L)
                         }
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unexpected blink loop failure", t)
             } finally {
                 _isBlinking.value = false
             }
@@ -595,7 +624,14 @@ class RecordingIndicatorService : Service() {
         // Clear _isBlinking first so GlyphController.turnOff(force = false) is permitted.
         _isBlinking.value = false
         if (clearHardware && didWriteHardware && !app.isPrioritySessionActiveForIndicator()) {
-            app.glyphController.turnOff(force = false)
+            try {
+                if (!app.glyphController.isConnected) {
+                    app.glyphController.ensureSessionOpen()
+                }
+                app.glyphController.turnOff(force = false)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Safe turnOff() failed in stopBlinking: ${t.message}")
+            }
         }
         didWriteHardware = false
     }
@@ -886,7 +922,14 @@ class RecordingIndicatorService : Service() {
             } else {
                 intArrayOf(pixel)
             }
-            app.glyphController.setChannels(targetIndices, level)
+            try {
+                if (!app.glyphController.isConnected) {
+                    app.glyphController.ensureSessionOpen()
+                }
+                app.glyphController.setChannels(targetIndices, level)
+            } catch (t: Throwable) {
+                Log.w(TAG, "pushStripBFrame failed safely: ${t.message}")
+            }
         }
     }
 }

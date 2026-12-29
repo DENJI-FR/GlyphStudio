@@ -2,6 +2,10 @@ package com.glyphstudio.app.glyph
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.DeadObjectException
+import android.os.Handler
+import android.os.Looper
+import android.os.RemoteException
 import android.util.Log
 import com.nothing.ketchum.Common
 import com.nothing.ketchum.Glyph
@@ -10,6 +14,7 @@ import com.nothing.ketchum.GlyphManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -32,25 +37,28 @@ sealed interface GlyphConnectionState {
 }
 
 /**
- * Safe, thread-safe, Application-scoped wrapper around the official Nothing Glyph Developer Kit
+ * Hardened, thread-safe, Application-scoped wrapper around the official Nothing Glyph Developer Kit
  * (`GlyphManager`, `GlyphFrame`, `Common.is24111()`) built exclusively for Nothing Phone (3a).
  *
+ * Reliability guarantees:
  * - Always binds using `context.applicationContext` so switching away from `MainActivity` (e.g. to
  *   Nothing Camera) never destroys or unbinds `GlyphManager`.
- * - Tracks `serviceConnected` and `isBinding` separately from `sessionOpen` so `register()` is only
- *   called once `onServiceConnected` has fired (preventing premature NPE / false ADB errors and
- *   repeated `bindService` churn).
- * - Automatically falls back to interactive Simulator Mode when `Common.is24111()` is false.
- * - Consults [keepAlivePredicate] in [pause] and [destroy] so active background features
- *   (Recording Indicator Service, Torch, Quick Settings Tile, Bedside, Thermal Alert) keep the
- *   session open and pulsing uninterrupted.
- * - Consults [protectBackgroundOutputPredicate] in non-forced [turnOff] calls so UI
- *   `DisposableEffect`s or transient engines never kill an active Recording Indicator blink.
+ * - Tracks `isConnected` (`serviceConnected && sessionOpen`) separately from `isBinding` so
+ *   `register()` is only called once `onServiceConnected` has fired.
+ * - On `onServiceDisconnected()` or dead-binder errors, marks `isConnected = false`, waits `1.5s`,
+ *   and automatically retries `init()` → `register()` → `openSession()` with exponential backoff
+ *   capped at `24s` (up to `MAX_AUTO_RECONNECT_ATTEMPTS`).
+ * - Guards every `GlyphManager` / `GlyphFrame` call in `try/catch` so a dead binder or transient
+ *   IPC error can never crash the caller or blink coroutine.
+ * - Consults [keepAlivePredicate] in [pause] and [destroy] and [protectBackgroundOutputPredicate]
+ *   in non-forced [turnOff] calls so active background features stay uninterrupted.
  * - Uses [GlyphManager.setFrameColors] for atomic 36-channel frame rendering.
  */
 class GlyphController(context: Context) {
 
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var glyphManager: GlyphManager? = null
     @Volatile
     private var sessionOpen = false
@@ -60,8 +68,13 @@ class GlyphController(context: Context) {
     private var isBinding = false
     @Volatile
     private var initialized = false
+    @Volatile
+    private var tornDown = false
+
     private var lastBindAttemptMs = 0L
     private var lastReconnectAttemptMs = 0L
+    private var autoReconnectAttempts = 0
+    private var autoReconnectScheduled = false
     @Volatile
     private var lastSessionOpenMs = 0L
     @Volatile
@@ -74,6 +87,9 @@ class GlyphController(context: Context) {
     )
     val connectionState: StateFlow<GlyphConnectionState> = _connectionState.asStateFlow()
 
+    private val _isConnectedFlow = MutableStateFlow(false)
+    val isConnectedFlow: StateFlow<Boolean> = _isConnectedFlow.asStateFlow()
+
     private val _frame = MutableStateFlow(FloatArray(GlyphMapping.CHANNEL_COUNT))
     val frame: StateFlow<FloatArray> = _frame.asStateFlow()
 
@@ -85,6 +101,12 @@ class GlyphController(context: Context) {
 
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    /**
+     * True while a Glyph hardware session is bound, registered, and open.
+     */
+    val isConnected: Boolean
+        get() = serviceConnected && sessionOpen && glyphManager != null
 
     /**
      * True while a Glyph hardware session is registered and open.
@@ -122,12 +144,41 @@ class GlyphController(context: Context) {
     @Volatile
     var protectBackgroundOutputPredicate: (() -> Boolean)? = null
 
+    private val autoReconnectRunnable = Runnable {
+        synchronized(lock) {
+            autoReconnectScheduled = false
+            if (tornDown || !isHardwarePhone3a) return@synchronized
+            if (sessionOpen && serviceConnected && glyphManager != null) {
+                autoReconnectAttempts = 0
+                return@synchronized
+            }
+
+            if (serviceConnected && glyphManager != null) {
+                val opened = registerAndOpenSessionLocked(reason = "autoReconnect#$autoReconnectAttempts")
+                if (!opened && shouldRetryAfterRegisterFailureLocked()) {
+                    scheduleAutoReconnectLocked(reason = "registerRetry")
+                }
+            } else {
+                Log.i(TAG, "Auto-reconnect attempt #$autoReconnectAttempts: re-binding GlyphManager")
+                unbindSafelyLocked()
+                bindManagerLocked()
+            }
+        }
+    }
+
     private val callback = object : GlyphManager.Callback {
         override fun onServiceConnected(componentName: ComponentName?) {
             synchronized(lock) {
                 serviceConnected = true
                 isBinding = false
-                registerAndOpenSessionLocked(reason = "onServiceConnected")
+                tornDown = false
+                val opened = registerAndOpenSessionLocked(reason = "onServiceConnected")
+                if (opened) {
+                    cancelAutoReconnectLocked()
+                    autoReconnectAttempts = 0
+                } else if (shouldRetryAfterRegisterFailureLocked()) {
+                    scheduleAutoReconnectLocked(reason = "onServiceConnectedFailure")
+                }
             }
         }
 
@@ -136,9 +187,17 @@ class GlyphController(context: Context) {
                 serviceConnected = false
                 isBinding = false
                 sessionOpen = false
+                _isConnectedFlow.value = false
                 _connectionState.value = GlyphConnectionState.Simulator(
-                    if (isHardwarePhone3a) "Glyph service disconnected" else "Non-Phone (3a) device"
+                    if (isHardwarePhone3a) "Glyph service disconnected — reconnecting…" else "Non-Phone (3a) device"
                 )
+                Log.w(TAG, "Glyph service disconnected; scheduling auto-reconnect.")
+                if (isHardwarePhone3a && !tornDown) {
+                    scheduleAutoReconnectLocked(
+                        reason = "onServiceDisconnected",
+                        initialDelayMs = AUTO_RECONNECT_BASE_MS
+                    )
+                }
             }
         }
     }
@@ -149,17 +208,20 @@ class GlyphController(context: Context) {
      */
     fun init() {
         synchronized(lock) {
+            tornDown = false
             if (!isHardwarePhone3a) {
                 initialized = true
                 serviceConnected = false
                 isBinding = false
                 sessionOpen = false
+                _isConnectedFlow.value = false
+                cancelAutoReconnectLocked()
                 _connectionState.value = GlyphConnectionState.Simulator(
                     "Running on non-Phone (3a) hardware"
                 )
                 return
             }
-            if (sessionOpen && serviceConnected && glyphManager != null) {
+            if (isConnected) {
                 return
             }
             if (initialized && glyphManager != null) {
@@ -176,20 +238,20 @@ class GlyphController(context: Context) {
      */
     fun reconnect(): Boolean {
         synchronized(lock) {
+            tornDown = false
             if (!isHardwarePhone3a) return false
+            cancelAutoReconnectLocked()
+            autoReconnectAttempts = 0
             lastReconnectAttemptMs = 0L
             lastBindAttemptMs = 0L
             if (serviceConnected && glyphManager != null) {
                 return registerAndOpenSessionLocked(reason = "manualReconnect")
             }
-            try {
-                glyphManager?.unInit()
-            } catch (_: Throwable) {
-                // Service may not be bound yet; ignore.
-            }
+            unbindSafelyLocked()
             sessionOpen = false
             serviceConnected = false
             isBinding = false
+            _isConnectedFlow.value = false
             bindManagerLocked()
             return sessionOpen
         }
@@ -201,8 +263,9 @@ class GlyphController(context: Context) {
      */
     fun ensureSessionOpen(): Boolean {
         synchronized(lock) {
+            tornDown = false
             if (!isHardwarePhone3a) return false
-            if (sessionOpen && serviceConnected && glyphManager != null) return true
+            if (isConnected) return true
             if (!initialized || glyphManager == null) {
                 bindManagerLocked()
                 return sessionOpen
@@ -216,6 +279,7 @@ class GlyphController(context: Context) {
      */
     fun resume() {
         synchronized(lock) {
+            tornDown = false
             if (!initialized || glyphManager == null) {
                 init()
                 return
@@ -255,6 +319,9 @@ class GlyphController(context: Context) {
                 Log.i(TAG, "Keeping Glyph session open on destroy() because background keep-alive is active.")
                 return
             }
+            tornDown = true
+            cancelAutoReconnectLocked()
+            autoReconnectAttempts = 0
             try {
                 if (sessionOpen && serviceConnected) {
                     if (!_torchEnabled.value) {
@@ -270,11 +337,8 @@ class GlyphController(context: Context) {
                 sessionOpen = false
                 serviceConnected = false
                 isBinding = false
-                try {
-                    glyphManager?.unInit()
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Error during unInit: ${t.message}")
-                }
+                _isConnectedFlow.value = false
+                unbindSafelyLocked()
                 glyphManager = null
                 initialized = false
                 _connectionState.value = GlyphConnectionState.Simulator("Disconnected")
@@ -291,7 +355,7 @@ class GlyphController(context: Context) {
             if (i < intensities.size) intensities[i].coerceIn(0f, 1f) else 0f
         }
         synchronized(lock) {
-            if (!sessionOpen && isHardwarePhone3a) {
+            if (!isConnected && isHardwarePhone3a) {
                 ensureSessionIfConnectedLocked(allowRebind = true)
             }
             if (_torchEnabled.value && snapshot.any { it < 1f }) {
@@ -318,7 +382,7 @@ class GlyphController(context: Context) {
             }
         }
         synchronized(lock) {
-            if (!sessionOpen && isHardwarePhone3a) {
+            if (!isConnected && isHardwarePhone3a) {
                 ensureSessionIfConnectedLocked(allowRebind = true)
             }
             if (_torchEnabled.value && snapshot.any { it < 1f }) {
@@ -337,7 +401,7 @@ class GlyphController(context: Context) {
     fun toggleChannels(indices: IntArray, brightness: Float = 1f) {
         val clamped = brightness.coerceIn(0f, 1f)
         synchronized(lock) {
-            if (!sessionOpen && isHardwarePhone3a) {
+            if (!isConnected && isHardwarePhone3a) {
                 ensureSessionIfConnectedLocked(allowRebind = true)
             }
             _torchEnabled.value = false
@@ -361,7 +425,7 @@ class GlyphController(context: Context) {
         synchronized(lock) {
             _masterBrightness.value = clamped
             if (_frame.value.any { it > 0f }) {
-                if (!sessionOpen && isHardwarePhone3a) {
+                if (!isConnected && isHardwarePhone3a) {
                     ensureSessionIfConnectedLocked(allowRebind = true)
                 }
                 pushHardwareFrameLocked(_frame.value)
@@ -373,7 +437,7 @@ class GlyphController(context: Context) {
         synchronized(lock) {
             _torchEnabled.value = enabled
             if (enabled) {
-                if (!sessionOpen && isHardwarePhone3a) {
+                if (!isConnected && isHardwarePhone3a) {
                     ensureSessionIfConnectedLocked(allowRebind = true)
                 }
                 val full = FloatArray(GlyphMapping.CHANNEL_COUNT) { 1f }
@@ -414,30 +478,6 @@ class GlyphController(context: Context) {
         }
     }
 
-    private fun bindManagerLocked() {
-        try {
-            _connectionState.value = GlyphConnectionState.Connecting
-            val manager = GlyphManager.getInstance(appContext)
-            glyphManager = manager
-            isBinding = true
-            serviceConnected = false
-            lastBindAttemptMs = System.currentTimeMillis()
-            manager.init(callback)
-            initialized = true
-        } catch (t: Throwable) {
-            initialized = true
-            isBinding = false
-            serviceConnected = false
-            glyphManager = null
-            sessionOpen = false
-            _lastError.value = t.message
-            _connectionState.value = GlyphConnectionState.Simulator(
-                "Glyph SDK init failed — previewing in Simulator"
-            )
-            Log.e(TAG, "GlyphManager.init() failed", t)
-        }
-    }
-
     /**
      * Re-calls `openSession()` gently if the session has been idle/open longer than [staleAfterMs]
      * in case Nothing OS silently reclaimed LED ownership without firing `onServiceDisconnected`.
@@ -446,7 +486,7 @@ class GlyphController(context: Context) {
     fun refreshSessionIfStale(staleAfterMs: Long = 20_000L): Boolean {
         synchronized(lock) {
             if (!isHardwarePhone3a) return false
-            if (!sessionOpen || !serviceConnected || glyphManager == null) {
+            if (!isConnected) {
                 return ensureSessionIfConnectedLocked(allowRebind = true)
             }
             val now = System.currentTimeMillis()
@@ -458,11 +498,48 @@ class GlyphController(context: Context) {
                 lastSessionOpenMs = now
                 true
             } catch (t: Throwable) {
-                sessionOpen = false
-                _lastError.value = t.message
-                Log.w(TAG, "refreshSessionIfStale() failed; will reconnect", t)
+                handleBinderFailureLocked("refreshSessionIfStale", t)
                 ensureSessionIfConnectedLocked(allowRebind = true)
             }
+        }
+    }
+
+    private fun bindManagerLocked() {
+        try {
+            _connectionState.value = GlyphConnectionState.Connecting
+            val manager = GlyphManager.getInstance(appContext)
+            glyphManager = manager
+            isBinding = true
+            serviceConnected = false
+            sessionOpen = false
+            _isConnectedFlow.value = false
+            lastBindAttemptMs = System.currentTimeMillis()
+            manager.init(callback)
+            initialized = true
+        } catch (t: Throwable) {
+            initialized = true
+            isBinding = false
+            serviceConnected = false
+            glyphManager = null
+            sessionOpen = false
+            _isConnectedFlow.value = false
+            _lastError.value = t.message
+            _connectionState.value = GlyphConnectionState.Simulator(
+                "Glyph SDK init failed — previewing in Simulator"
+            )
+            Log.e(TAG, "GlyphManager.init() failed", t)
+            if (isHardwarePhone3a && !tornDown) {
+                scheduleAutoReconnectLocked(reason = "initException")
+            }
+        }
+    }
+
+    private fun unbindSafelyLocked() {
+        val manager = glyphManager ?: return
+        try {
+            manager.unInit()
+        } catch (t: Throwable) {
+            Log.d(TAG, "Safe unInit() ignored: ${t.message}")
         }
     }
 
@@ -475,6 +552,7 @@ class GlyphController(context: Context) {
             val registered = manager.register(Glyph.DEVICE_24111)
             if (!registered) {
                 sessionOpen = false
+                _isConnectedFlow.value = false
                 _connectionState.value = GlyphConnectionState.Simulator(
                     "Glyph registration declined — re-enable 48h ADB debug mode"
                 )
@@ -483,7 +561,10 @@ class GlyphController(context: Context) {
             }
             manager.openSession()
             sessionOpen = true
+            _isConnectedFlow.value = true
             lastSessionOpenMs = System.currentTimeMillis()
+            autoReconnectAttempts = 0
+            cancelAutoReconnectLocked()
             _lastError.value = null
             _connectionState.value = GlyphConnectionState.Connected
             Log.i(TAG, "Glyph session opened ($reason) for Phone (3a) (DEVICE_24111)")
@@ -494,20 +575,16 @@ class GlyphController(context: Context) {
             }
             true
         } catch (e: GlyphException) {
-            sessionOpen = false
-            _lastError.value = e.message
+            handleBinderFailureLocked("openSession($reason)", e)
             _connectionState.value = GlyphConnectionState.Simulator(
                 e.message ?: "GlyphException on openSession()"
             )
-            Log.e(TAG, "Failed to open Glyph session ($reason)", e)
             false
         } catch (t: Throwable) {
-            sessionOpen = false
-            _lastError.value = t.message
+            handleBinderFailureLocked("openSession($reason)", t)
             _connectionState.value = GlyphConnectionState.Simulator(
                 t.message ?: "Glyph service unavailable"
             )
-            Log.e(TAG, "Unexpected error opening Glyph session ($reason)", t)
             false
         }
     }
@@ -520,21 +597,14 @@ class GlyphController(context: Context) {
             manager.setFrameColors(hw)
             lastHardwarePushMs = System.currentTimeMillis()
         } catch (e: GlyphException) {
-            sessionOpen = false
-            _lastError.value = e.message
-            Log.e(TAG, "setFrameColors() GlyphException — marking session closed for reconnect", e)
+            handleBinderFailureLocked("setFrameColors", e)
         } catch (t: Throwable) {
-            val msg = t.message.orEmpty()
-            val isDisconnect = t is android.os.DeadObjectException ||
-                t is android.os.RemoteException ||
-                msg.contains("service", ignoreCase = true) ||
-                msg.contains("session", ignoreCase = true) ||
-                msg.contains("connect", ignoreCase = true)
-            if (isDisconnect) {
-                sessionOpen = false
+            if (isDisconnectError(t)) {
+                handleBinderFailureLocked("setFrameColors", t)
+            } else {
+                _lastError.value = t.message
+                Log.e(TAG, "setFrameColors() failed (non-disconnect)", t)
             }
-            _lastError.value = t.message
-            Log.e(TAG, "setFrameColors() failed (disconnect=$isDisconnect)", t)
         }
     }
 
@@ -544,16 +614,80 @@ class GlyphController(context: Context) {
         try {
             manager.turnOff()
         } catch (e: GlyphException) {
-            sessionOpen = false
-            Log.e(TAG, "turnOff() GlyphException", e)
+            handleBinderFailureLocked("turnOff", e)
         } catch (t: Throwable) {
-            Log.e(TAG, "turnOff() failed", t)
+            if (isDisconnectError(t)) {
+                handleBinderFailureLocked("turnOff", t)
+            } else {
+                _lastError.value = t.message
+                Log.e(TAG, "turnOff() failed (non-disconnect)", t)
+            }
         }
+    }
+
+    private fun handleBinderFailureLocked(op: String, error: Throwable) {
+        val deadBinder = error is DeadObjectException || error is RemoteException
+        sessionOpen = false
+        _isConnectedFlow.value = false
+        if (deadBinder) {
+            serviceConnected = false
+            isBinding = false
+        }
+        _lastError.value = error.message ?: error::class.java.simpleName
+        _connectionState.value = GlyphConnectionState.Simulator(
+            error.message ?: "Glyph session interrupted — reconnecting…"
+        )
+        Log.e(TAG, "$op failed (deadBinder=$deadBinder); scheduling auto-reconnect", error)
+        if (isHardwarePhone3a && !tornDown) {
+            scheduleAutoReconnectLocked(reason = op)
+        }
+    }
+
+    private fun isDisconnectError(t: Throwable): Boolean {
+        val msg = t.message.orEmpty()
+        return t is DeadObjectException ||
+            t is RemoteException ||
+            msg.contains("service", ignoreCase = true) ||
+            msg.contains("session", ignoreCase = true) ||
+            msg.contains("connect", ignoreCase = true) ||
+            msg.contains("binder", ignoreCase = true)
+    }
+
+    private fun shouldRetryAfterRegisterFailureLocked(): Boolean {
+        val err = _lastError.value.orEmpty()
+        // Do not loop infinitely if Nothing OS explicitly refused registration (48h ADB debug expired).
+        return !err.contains("register() returned false", ignoreCase = true)
+    }
+
+    private fun scheduleAutoReconnectLocked(
+        reason: String,
+        initialDelayMs: Long? = null
+    ) {
+        if (tornDown || !isHardwarePhone3a) return
+        if (autoReconnectScheduled) return
+        if (autoReconnectAttempts >= MAX_AUTO_RECONNECT_ATTEMPTS) {
+            Log.w(TAG, "Reached max auto-reconnect attempts ($MAX_AUTO_RECONNECT_ATTEMPTS) after $reason")
+            return
+        }
+
+        val shift = min(autoReconnectAttempts, 4)
+        val backoffMs = (AUTO_RECONNECT_BASE_MS shl shift).coerceAtMost(AUTO_RECONNECT_MAX_MS)
+        val delayMs = initialDelayMs ?: backoffMs
+        autoReconnectAttempts++
+        autoReconnectScheduled = true
+        Log.i(TAG, "Scheduling auto-reconnect #$autoReconnectAttempts in ${delayMs}ms ($reason)")
+        mainHandler.removeCallbacks(autoReconnectRunnable)
+        mainHandler.postDelayed(autoReconnectRunnable, delayMs)
+    }
+
+    private fun cancelAutoReconnectLocked() {
+        autoReconnectScheduled = false
+        mainHandler.removeCallbacks(autoReconnectRunnable)
     }
 
     private fun ensureSessionIfConnectedLocked(allowRebind: Boolean): Boolean {
         if (!isHardwarePhone3a) return false
-        if (sessionOpen && serviceConnected && glyphManager != null) return true
+        if (isConnected) return true
 
         val now = System.currentTimeMillis()
         if (serviceConnected && glyphManager != null) {
@@ -573,6 +707,7 @@ class GlyphController(context: Context) {
             return false
         }
         lastReconnectAttemptMs = now
+        unbindSafelyLocked()
         bindManagerLocked()
         return sessionOpen
     }
@@ -582,5 +717,8 @@ class GlyphController(context: Context) {
         private const val RECONNECT_THROTTLE_MS = 1_500L
         private const val BIND_RETRY_THROTTLE_MS = 3_000L
         private const val BIND_TIMEOUT_MS = 8_000L
+        private const val AUTO_RECONNECT_BASE_MS = 1_500L
+        private const val AUTO_RECONNECT_MAX_MS = 24_000L
+        private const val MAX_AUTO_RECONNECT_ATTEMPTS = 8
     }
 }
