@@ -64,7 +64,7 @@ import kotlin.math.sin
  */
 class RecordingIndicatorService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var cameraManager: CameraManager? = null
@@ -76,16 +76,22 @@ class RecordingIndicatorService : Service() {
     private val unavailableBackCameras = mutableSetOf<String>()
     private var audioRecordingActive = false
 
-    private var currentEnabled = false
+    @Volatile
+    private var currentEnabled = true
+    @Volatile
     private var currentPixel = RecordingIndicatorDefaults.DEFAULT_PIXEL
+    @Volatile
     private var currentStyle = RecordingBlinkStyle.SMOOTH_PULSE
+    @Volatile
     private var currentBrightness = RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS
+    @Volatile
     private var currentMode = RecordingDetectionMode.CAMERA_ACTIVE
 
     private var blinkJob: Job? = null
     private var monitorJob: Job? = null
     private var micPollJob: Job? = null
     private var prefsJob: Job? = null
+    @Volatile
     private var didWriteHardware = false
 
     private val app: GlyphStudioApp
@@ -143,8 +149,9 @@ class RecordingIndicatorService : Service() {
             return
         }
 
-        // Ensure the shared Glyph session stays initialized while the service runs.
+        // Bind and open the Application-scoped Glyph session for background pulsing.
         app.glyphController.init()
+        app.glyphController.ensureSessionOpen()
         registerDetectionCallbacks()
         observeSettings()
         startPriorityWatcher()
@@ -152,24 +159,35 @@ class RecordingIndicatorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            currentEnabled = false
             _isEnabled.value = false
             stopBlinking(clearHardware = true)
             stopSelf()
             return START_NOT_STICKY
         }
+        currentEnabled = true
         _isEnabled.value = true
         startForegroundSafe(statusSubtitle = currentNotificationSubtitle())
+        app.glyphController.ensureSessionOpen()
         evaluateState()
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep the foreground service alive when GlyphStudio is swiped from Recents.
+        if (currentEnabled && _isEnabled.value) {
+            startForegroundSafe(statusSubtitle = currentNotificationSubtitle())
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         _isServiceRunning.value = false
         _isEnabled.value = false
+        currentEnabled = false
         _isRearCameraOpen.value = false
         _isMicActive.value = false
         _isRecordingDetected.value = false
-        _isBlinking.value = false
         _isYieldingToPriority.value = false
         prefsJob?.cancel()
         monitorJob?.cancel()
@@ -300,7 +318,7 @@ class RecordingIndicatorService : Service() {
 
         _isYieldingToPriority.value = false
         if (blinkJob?.isActive != true) {
-            app.glyphController.init()
+            app.glyphController.ensureSessionOpen()
             restartBlinkLoop()
             updateNotification(currentNotificationSubtitle())
         }
@@ -313,6 +331,9 @@ class RecordingIndicatorService : Service() {
 
         blinkJob = serviceScope.launch {
             try {
+                // Ensure the Nothing Glyph session is registered & open on this Service's scope.
+                app.glyphController.ensureSessionOpen()
+
                 val pixel = currentPixel
                 val style = currentStyle
                 val maxBri = currentBrightness.coerceIn(0.10f, 1.0f)
@@ -329,6 +350,9 @@ class RecordingIndicatorService : Service() {
                                 didWriteHardware = false
                                 return@launch
                             }
+                            if (!app.glyphController.isSessionOpen) {
+                                app.glyphController.ensureSessionOpen()
+                            }
                             val elapsed = (System.currentTimeMillis() - startMs) % periodMs
                             val phase = (elapsed.toFloat() / periodMs.toFloat()) * 2f * PI.toFloat()
                             val wave = ((sin(phase - (PI.toFloat() / 2f)) + 1f) * 0.5f).coerceIn(0f, 1f)
@@ -344,6 +368,9 @@ class RecordingIndicatorService : Service() {
                                 _isBlinking.value = false
                                 didWriteHardware = false
                                 return@launch
+                            }
+                            if (!app.glyphController.isSessionOpen) {
+                                app.glyphController.ensureSessionOpen()
                             }
                             pushStripBFrame(app, pixel, maxBri)
                             delay(550L)
@@ -369,6 +396,7 @@ class RecordingIndicatorService : Service() {
     private fun stopBlinking(clearHardware: Boolean) {
         blinkJob?.cancel()
         blinkJob = null
+        // Clear _isBlinking first so GlyphController.turnOff(force = false) is permitted.
         _isBlinking.value = false
         if (clearHardware && didWriteHardware && !app.isPrioritySessionActiveForIndicator()) {
             app.glyphController.turnOff(force = false)

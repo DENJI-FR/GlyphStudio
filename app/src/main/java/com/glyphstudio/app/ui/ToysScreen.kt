@@ -97,13 +97,16 @@ fun ToysScreen(app: GlyphStudioApp) {
         }
     }
 
-    // Strict sensor hygiene: unregister sensors and clear LEDs on leaving the Toys tab
-    // unless the user intentionally launched Glyph Toys from the Quick Settings Tile.
+    // Strict sensor hygiene: unregister sensors on leaving the Toys tab, and only clear LEDs
+    // if neither Glyph Toys QS Tile nor Recording Indicator owns the hardware output.
     DisposableEffect(Unit) {
         onDispose {
             val keepViaTile = app.quickTileActiveMode.value == QuickTileMode.GLYPH_TOYS
+            val keepViaIndicator = com.glyphstudio.app.service.RecordingIndicatorService.isEnabled.value ||
+                com.glyphstudio.app.service.RecordingIndicatorService.isServiceRunning.value ||
+                com.glyphstudio.app.service.RecordingIndicatorService.isBlinking.value
             if (!keepViaTile) {
-                engine.stop(clearHardware = true)
+                engine.stop(clearHardware = !keepViaIndicator)
             }
         }
     }

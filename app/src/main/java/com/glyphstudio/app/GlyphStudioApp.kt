@@ -73,9 +73,10 @@ class GlyphStudioApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        glyphController = GlyphController(this)
+        glyphController = GlyphController(applicationContext)
         glyphController.keepAlivePredicate = { shouldKeepHardwareAliveInBackground() }
-        animationStore = AnimationStore(this)
+        glyphController.protectBackgroundOutputPredicate = { RecordingIndicatorService.isBlinking.value }
+        animationStore = AnimationStore(applicationContext)
         playbackEngine = PlaybackEngine(appScope, glyphController)
         composerEngine = ComposerEngine(this, appScope, glyphController)
         glyphToysEngine = GlyphToysEngine(this, appScope, glyphController)
@@ -246,11 +247,15 @@ class GlyphStudioApp : Application() {
         _isIndicatorPreviewRunning.value = false
     }
 
-    fun shouldKeepHardwareAliveInBackground(): Boolean {
+    fun keepForegroundMediaAlive(): Boolean {
         return glyphController.torchEnabled.value ||
             isQuickTileActive() ||
             flexEngine.isBedsideHoldingHardware() ||
-            systemFeedbackEngine.thermalAlertActive.value ||
+            systemFeedbackEngine.thermalAlertActive.value
+    }
+
+    fun shouldKeepHardwareAliveInBackground(): Boolean {
+        return keepForegroundMediaAlive() ||
             RecordingIndicatorService.isEnabled.value ||
             RecordingIndicatorService.isServiceRunning.value
     }
@@ -281,9 +286,12 @@ class GlyphStudioApp : Application() {
     }
 
     /**
-     * Always stops foreground-only sensor/game/toy/radar/shutter loops during `onPause()`,
-     * while allowing Torch, Quick Settings Tile, Bedside Charging, Thermal Alert, or the
-     * Recording Indicator Service to remain active cleanly.
+     * Always stops foreground-only sensor/game/toy/radar/shutter/preview loops during `onPause()`,
+     * and stops foreground animations/composer/visualizer unless Torch, Quick Settings Tile,
+     * Bedside Charging, or Thermal Alert owns them (so they never block `RecordingIndicatorService`
+     * when the user switches to Nothing Camera!).
+     * Never closes or turns off the shared `GlyphController` session while
+     * `RecordingIndicatorService` is enabled or running.
      */
     fun pauseForegroundOnlyEngines() {
         stopIndicatorPreview()
@@ -294,11 +302,13 @@ class GlyphStudioApp : Application() {
         if (_quickTileActiveMode.value != QuickTileMode.GLYPH_TOYS) {
             glyphToysEngine.stop(clearHardware = false)
         }
-        if (!shouldKeepHardwareAliveInBackground()) {
+        if (!keepForegroundMediaAlive()) {
             playbackEngine.stop(clearHardware = false)
             composerEngine.stop(clearHardware = false)
             audioVisualizerEngine.stop(clearHardware = false)
             systemFeedbackEngine.stopTransient(clearHardware = false)
+        }
+        if (!shouldKeepHardwareAliveInBackground()) {
             glyphController.pause()
         }
     }

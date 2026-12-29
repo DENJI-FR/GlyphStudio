@@ -108,14 +108,22 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        // Always stop sensors/games; keep LEDs alive only when Torch, Glyph3A Tile, Bedside Charging, or Thermal Alert is active.
+        // Always stop foreground-only sensors/games; NEVER turn off or close the Glyph session
+        // while RecordingIndicatorService, Torch, Glyph3A Tile, Bedside, or Thermal Alert is active.
         studioApp.pauseForegroundOnlyEngines()
         super.onPause()
     }
 
+    override fun onStop() {
+        // Explicitly preserve GlyphController & RecordingIndicatorService when moving behind Camera.
+        super.onStop()
+    }
+
     override fun onDestroy() {
         if (isFinishing) {
-            val keepAlive = studioApp.shouldKeepHardwareAliveInBackground()
+            val keepIndicator = com.glyphstudio.app.service.RecordingIndicatorService.isEnabled.value ||
+                com.glyphstudio.app.service.RecordingIndicatorService.isServiceRunning.value
+            val keepAlive = keepIndicator || studioApp.shouldKeepHardwareAliveInBackground()
             if (!keepAlive) {
                 studioApp.composerEngine.release()
                 studioApp.stopActiveGenerators(clearHardware = true)
@@ -128,6 +136,12 @@ class MainActivity : ComponentActivity() {
                 studioApp.flexEngine.stopForegroundOnly(clearHardware = false)
                 if (studioApp.quickTileActiveMode.value != com.glyphstudio.app.data.QuickTileMode.GLYPH_TOYS) {
                     studioApp.glyphToysEngine.stop(clearHardware = false)
+                }
+                if (!studioApp.keepForegroundMediaAlive()) {
+                    studioApp.playbackEngine.stop(clearHardware = false)
+                    studioApp.composerEngine.stop(clearHardware = false)
+                    studioApp.audioVisualizerEngine.stop(clearHardware = false)
+                    studioApp.systemFeedbackEngine.stopTransient(clearHardware = false)
                 }
             }
         }
