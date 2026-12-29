@@ -1,7 +1,8 @@
 # GlyphStudio Prebuilt APKs
 
 Direct downloads (`minSdk 34`, `targetSdk 35`, R8-minified, debug-signed with the same keystore so upgrades install in place):
-- **Latest:** `GlyphStudio-v1.6.4.apk` (4.0 MB — Recording Indicator tracks all rear logical & physical sub-cameras, recognizes `com.nothing.camera` via optional Usage Access in `Camera + Audio` mode, and displays exact `Last Cam ID` / `Active Back IDs` / `Mic Active: true|false` diagnostics)
+- **Latest:** `GlyphStudio-v1.6.5.apk` (4.0 MB — Recording Indicator removes strict `cameraIdList` / `LENS_FACING_BACK` drop filter so hidden/vendor OEM camera IDs trigger reliably, exposes live `lastCameraEvent` + `activeCamIds` + `micActive` log, and continuously polls `UsageStatsManager` fallback for `com.nothing.camera`)
+- Previous: `GlyphStudio-v1.6.4.apk` (4.0 MB — Track all rear logical & physical sub-cameras and Nothing Camera detection)
 - Previous: `GlyphStudio-v1.6.3.apk` (3.9 MB — Keep Strip B Recording Indicator blinking behind Nothing Camera)
 - Previous: `GlyphStudio-v1.6.2.apk` (3.9 MB — Background Glyph keep-alive, Nothing OS 500ms mic poll, `Camera Active Only` default, single-call Strip B blink)
 - Previous: `GlyphStudio-v1.6.1.apk` (3.9 MB — Recording Indicator Light defaults to Full Strip B `31..35`)
