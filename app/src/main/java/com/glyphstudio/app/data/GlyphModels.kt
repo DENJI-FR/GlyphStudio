@@ -235,8 +235,8 @@ data class VipGlyphRule(
  * Detection strategy for the rear Strip B Recording Indicator tally light.
  */
 enum class RecordingDetectionMode(val label: String, val subtitle: String) {
-    VIDEO_ONLY("Video Only", "Camera + Audio or Nothing Camera (com.nothing.camera)"),
-    CAMERA_ACTIVE("Camera Active", "Camera Active Only (All rear logical & physical IDs)"),
+    VIDEO_ONLY("Video Only", "Active video only (camera + mic, or Nothing Camera timer/stop/pause)"),
+    CAMERA_ACTIVE("Camera Active", "Camera Active Only (All cameras + stock Nothing Camera)"),
     VIDEO_AND_VOICE("Video + Voice", "Video + Voice Recordings")
 }
 

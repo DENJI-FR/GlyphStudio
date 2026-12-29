@@ -165,6 +165,8 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
     val recFgPkg by RecordingIndicatorService.fgPkg.collectAsState()
     val watcherConnected by CameraWatcherAccessibilityService.isServiceConnected.collectAsState()
     val watcherFgPkg by CameraWatcherAccessibilityService.foregroundPackage.collectAsState()
+    val stockRec by CameraWatcherAccessibilityService.isStockCameraRecording.collectAsState()
+    val matchedText by CameraWatcherAccessibilityService.matchedRecordingText.collectAsState()
     val recBlinking by RecordingIndicatorService.isBlinking.collectAsState()
     val recYielding by RecordingIndicatorService.isYieldingToPriority.collectAsState()
     val recPreviewRunning by app.isIndicatorPreviewRunning.collectAsState()
@@ -400,6 +402,19 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                     )
                                 }
                             }
+                            Text(
+                                text = "stockRec: $stockRec",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = if (stockRec) NothingRed else TextMuted
+                            )
+                            Text(
+                                text = "matchedText: \"$matchedText\"",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = if (matchedText.isNotEmpty()) TextPrimary else TextMuted,
+                                maxLines = 1
+                            )
                         }
                     }
 

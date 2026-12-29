@@ -296,12 +296,15 @@ class RecordingIndicatorService : Service() {
 
     /**
      * Reacts immediately whenever [CameraWatcherAccessibilityService] sees `com.nothing.camera`
-     * enter or leave the foreground (zero polling delay).
+     * open/close or start/stop recording video (zero polling delay).
      */
     private fun observeStockCameraWatcher() {
         stockCamJob?.cancel()
         stockCamJob = serviceScope.launch {
-            CameraWatcherAccessibilityService.isStockCameraOpen.collectLatest { isOpen ->
+            combine(
+                CameraWatcherAccessibilityService.isStockCameraOpen,
+                CameraWatcherAccessibilityService.isStockCameraRecording
+            ) { isOpen, _ -> isOpen }.collectLatest { isOpen ->
                 if (isOpen) {
                     refreshMicStateFromManager()
                     startActiveCameraPoll()
@@ -419,6 +422,7 @@ class RecordingIndicatorService : Service() {
     private fun evaluateState() {
         val thirdPartyCamActive = synchronized(cameraLock) { unavailableCameraIds.isNotEmpty() }
         val stockCamFromA11y = CameraWatcherAccessibilityService.isStockCameraOpen.value
+        val stockCamRecording = CameraWatcherAccessibilityService.isStockCameraRecording.value
         val stockCamActive = stockCamFromA11y || nothingCameraForeground
         val anyCameraActive = thirdPartyCamActive || stockCamActive
 
@@ -433,8 +437,14 @@ class RecordingIndicatorService : Service() {
         }
         _fgPkg.value = resolvedFgPkg
 
+        // Video Only mode:
+        // - Third-party cameras (Snapchat, Lens, etc.): require BOTH camera active AND micActive.
+        // - Stock Nothing Camera: require stockCamActive AND (UI recording node OR micActive fallback).
+        val thirdPartyVideoRecording = thirdPartyCamActive && audioRecordingActive
+        val stockVideoRecording = stockCamActive && (stockCamRecording || audioRecordingActive)
+
         val detected = currentEnabled && when (currentMode) {
-            RecordingDetectionMode.VIDEO_ONLY -> anyCameraActive && audioRecordingActive
+            RecordingDetectionMode.VIDEO_ONLY -> thirdPartyVideoRecording || stockVideoRecording
             RecordingDetectionMode.CAMERA_ACTIVE -> anyCameraActive
             RecordingDetectionMode.VIDEO_AND_VOICE -> audioRecordingActive
         }
