@@ -27,11 +27,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -43,10 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -57,6 +59,8 @@ import com.glyphstudio.app.data.VisualizerSource
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
 import com.glyphstudio.app.ui.components.MinimalTabRow
+import com.glyphstudio.app.ui.components.NothingHeroCard
+import com.glyphstudio.app.ui.components.NothingSettingRow
 import com.glyphstudio.app.ui.components.ResetConfirmDialog
 import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
@@ -66,19 +70,21 @@ import com.glyphstudio.app.ui.components.StudioSlider
 import com.glyphstudio.app.ui.theme.ConnectedGreen
 import com.glyphstudio.app.ui.theme.GlyphWhite
 import com.glyphstudio.app.ui.theme.HairlineBorder
+import com.glyphstudio.app.ui.theme.NDotFamily
 import com.glyphstudio.app.ui.theme.NothingRed
-import com.glyphstudio.app.ui.theme.SurfaceElevated
-import com.glyphstudio.app.ui.theme.TextMuted
+import com.glyphstudio.app.ui.theme.SansFamily
+import com.glyphstudio.app.ui.theme.SurfaceObsidian
 import com.glyphstudio.app.ui.theme.TextPrimary
 import com.glyphstudio.app.ui.theme.TextSecondary
 import com.glyphstudio.app.ui.theme.VoidBlack
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LabScreen(app: GlyphStudioApp) {
     val context = LocalContext.current
-    var selectedSection by remember { mutableIntStateOf(0) } // 0 = Pro Visualizer, 1 = Physics Lab
+    var selectedSection by remember { mutableIntStateOf(0) } // 0 = Visualizer, 1 = Physics
+    var showTuningSheet by remember { mutableStateOf(false) }
 
     val liveFrame by app.glyphController.frame.collectAsState()
     val masterBrightness by app.glyphController.masterBrightness.collectAsState()
@@ -100,7 +106,6 @@ fun LabScreen(app: GlyphStudioApp) {
     val midPeak by app.audioVisualizerEngine.midPeak.collectAsState()
     val treblePeak by app.audioVisualizerEngine.treblePeak.collectAsState()
     val beatDrop by app.audioVisualizerEngine.beatDropFlash.collectAsState()
-    val audioStatus by app.audioVisualizerEngine.statusMessage.collectAsState()
 
     // Physics state
     val physicsRunning by app.physicsEngine.isRunning.collectAsState()
@@ -127,7 +132,7 @@ fun LabScreen(app: GlyphStudioApp) {
         }
     }
 
-    // Cleanly unregister sensors and stop audio capture when leaving Lab tab (unless launched via QS Tile).
+    // Cleanly unregister sensors and stop audio capture when leaving Lab (unless launched via QS Tile).
     DisposableEffect(Unit) {
         onDispose {
             app.physicsEngine.stop(clearHardware = false)
@@ -141,8 +146,8 @@ fun LabScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Row(
@@ -150,68 +155,31 @@ fun LabScreen(app: GlyphStudioApp) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "Lab", style = MaterialTheme.typography.headlineSmall)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (selectedSection == 0 && audioRunning) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(end = 4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (beatDrop > 0.35f) NothingRed else ConnectedGreen)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (beatDrop > 0.35f) "Drop" else activeSource.lowercase().replaceFirstChar { it.uppercase() },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = if (beatDrop > 0.35f) NothingRed else TextSecondary
-                            )
+                MinimalTabRow(
+                    tabs = listOf("Visualizer", "Physics"),
+                    selectedIndex = selectedSection,
+                    onSelect = { idx ->
+                        selectedSection = idx
+                        if (idx == 0) {
+                            app.physicsEngine.stop(clearHardware = false)
+                        } else {
+                            app.audioVisualizerEngine.stop(clearHardware = false)
                         }
-                    }
-                    ResetSettingsButton(
-                        compact = true,
-                        onClick = { showResetDialog = true }
-                    )
-                }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                ResetSettingsButton(compact = true, onClick = { showResetDialog = true })
             }
         }
 
-        // Minimal underline section switcher
+        // Spacious Hero Ring Preview
         item {
-            MinimalTabRow(
-                tabs = listOf("Visualizer", "Physics"),
-                selectedIndex = selectedSection,
-                onSelect = { idx ->
-                    selectedSection = idx
-                    if (idx == 0) {
-                        app.physicsEngine.stop(clearHardware = false)
-                    } else {
-                        app.audioVisualizerEngine.stop(clearHardware = false)
-                    }
-                },
-                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
-            )
-        }
-
-        // Open-space live ring preview
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            NothingHeroCard {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 36.dp),
+                        .padding(horizontal = 40.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     GlyphRingCanvas(
@@ -222,12 +190,45 @@ fun LabScreen(app: GlyphStudioApp) {
                         tiltIndicator = if (selectedSection == 1) tiltX to tiltY else null
                     )
                 }
-                if (selectedSection == 1) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                if (selectedSection == 0 && audioRunning) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (beatDrop > 0.35f) NothingRed else ConnectedGreen)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (beatDrop > 0.35f) "BEAT DROP" else activeSource.uppercase(),
+                            fontFamily = NDotFamily,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.8.sp,
+                            color = if (beatDrop > 0.35f) NothingRed else TextSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                } else if (selectedSection == 1) {
                     Text(
-                        text = "x ${"%.2f".format(tiltX)}   y ${"%.2f".format(tiltY)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextMuted
+                        text = "X ${"%.2f".format(tiltX)}   Y ${"%.2f".format(tiltY)}",
+                        fontFamily = NDotFamily,
+                        fontSize = 10.5.sp,
+                        letterSpacing = 0.8.sp,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                } else {
+                    Text(
+                        text = "ON-DEVICE FFT · 4 BANDS",
+                        fontFamily = NDotFamily,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -236,115 +237,27 @@ fun LabScreen(app: GlyphStudioApp) {
         if (selectedSection == 0) {
             // PRO FFT VISUALIZER
             item {
-                FrostedCard(padding = 14.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(SurfaceElevated)
-                            .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = ConnectedGreen,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = audioStatus ?: "Visualizer session 0 + auto mic fallback • 100% on-device",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            color = TextSecondary
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    SectionHeader(title = "Input Source", trailing = activeSource)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        VisualizerSource.entries.forEach { src ->
-                            StudioChip(
-                                label = src.label,
-                                selected = sourcePref == src,
-                                onClick = { app.audioVisualizerEngine.setSourcePreference(src) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
+                FrostedCard {
+                    SectionHeader(
+                        title = "AUDIO",
+                        trailing = if (audioRunning) "LIVE" else "READY",
+                        accentRed = audioRunning
+                    )
                     Spacer(modifier = Modifier.height(14.dp))
-                    SectionHeader(title = "4-Band Windowed FFT", trailing = "ADAPTIVE AGC")
+                    PeakEnergyBar("SUB", subBass, subPeak)
                     Spacer(modifier = Modifier.height(8.dp))
-                    PeakEnergyBar("SUB  20–90 Hz", subBass, subPeak)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    PeakEnergyBar("BASS 90–250 Hz", bass, bassPeak)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    PeakEnergyBar("MIDS 250–2.5 kHz", mid, midPeak)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    PeakEnergyBar("HIGH 2.5–12 kHz", treble, treblePeak)
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    SectionHeader(title = "Modes")
+                    PeakEnergyBar("BASS", bass, bassPeak)
                     Spacer(modifier = Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        VisualizerMode.entries.forEach { mode ->
-                            StudioChip(
-                                label = mode.label,
-                                selected = audioMode == mode,
-                                accentColor = if (audioRunning && audioMode == mode) NothingRed else GlyphWhite,
-                                selectedTextColor = if (audioRunning && audioMode == mode) GlyphWhite else VoidBlack,
-                                onClick = { app.audioVisualizerEngine.setMode(mode) }
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = audioMode.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    SectionHeader(title = "Tuning")
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    LabeledSliderRow(
-                        label = "Sensitivity",
-                        valueText = "${"%.2f".format(sensitivity)}x",
-                        value = sensitivity,
-                        valueRange = 0.3f..2.5f,
-                        onValueChange = { app.audioVisualizerEngine.setSensitivity(it) }
-                    )
-                    LabeledSliderRow(
-                        label = "Decay Smoothness",
-                        valueText = "${(decaySmoothness * 100).roundToInt()}%",
-                        value = decaySmoothness,
-                        valueRange = 0.1f..0.95f,
-                        onValueChange = { app.audioVisualizerEngine.setDecaySmoothness(it) }
-                    )
-                    LabeledSliderRow(
-                        label = "Max Brightness",
-                        valueText = "${(maxBrightness * 100).roundToInt()}%",
-                        value = maxBrightness,
-                        valueRange = 0.1f..1.0f,
-                        onValueChange = { app.audioVisualizerEngine.setMaxBrightness(it) }
-                    )
-
+                    PeakEnergyBar("MIDS", mid, midPeak)
                     Spacer(modifier = Modifier.height(8.dp))
+                    PeakEnergyBar("HIGH", treble, treblePeak)
+
+                    Spacer(modifier = Modifier.height(16.dp))
                     StudioActionButton(
                         label = when {
                             audioRunning -> "Stop Visualizer"
                             !hasAudioPermission -> "Grant Audio & Start"
-                            else -> "Start Pro Visualizer"
+                            else -> "Start Visualizer"
                         },
                         primary = !audioRunning,
                         danger = audioRunning,
@@ -363,15 +276,49 @@ fun LabScreen(app: GlyphStudioApp) {
                     )
                 }
             }
+
+            item {
+                FrostedCard {
+                    SectionHeader(title = "MODE")
+                    Spacer(modifier = Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VisualizerMode.entries.forEach { mode ->
+                            StudioChip(
+                                label = mode.label,
+                                selected = audioMode == mode,
+                                accentColor = if (audioRunning && audioMode == mode) NothingRed else GlyphWhite,
+                                selectedTextColor = if (audioRunning && audioMode == mode) GlyphWhite else VoidBlack,
+                                onClick = { app.audioVisualizerEngine.setMode(mode) }
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        color = HairlineBorder,
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                    NothingSettingRow(
+                        title = "Tuning & source",
+                        subtitle = "${sourcePref.label} · ${"%.2f".format(sensitivity)}x · ${(maxBrightness * 100).roundToInt()}%",
+                        trailingText = "Adjust",
+                        showChevron = true,
+                        onClick = { showTuningSheet = true }
+                    )
+                }
+            }
         } else {
             // FULL 6-MODE PHYSICS LAB
             item {
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "Simulation Modes",
-                        trailing = if (app.physicsEngine.hasHardwareSensor) "SENSOR OK" else "VIRTUAL TILT"
+                        title = "PHYSICS",
+                        trailing = if (app.physicsEngine.hasHardwareSensor) "SENSOR" else "VIRTUAL",
+                        accentRed = physicsRunning
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -396,9 +343,11 @@ fun LabScreen(app: GlyphStudioApp) {
                     Text(
                         text = physicsMode.subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     StudioActionButton(
                         label = if (physicsRunning) "Stop Physics" else "Start ${physicsMode.label}",
                         primary = !physicsRunning,
@@ -417,16 +366,16 @@ fun LabScreen(app: GlyphStudioApp) {
             }
 
             item {
-                FrostedCard(padding = 14.dp) {
-                    SectionHeader(title = "Manual Tilt Pad", trailing = "DRAG TO TILT")
-                    Spacer(modifier = Modifier.height(8.dp))
+                FrostedCard {
+                    SectionHeader(title = "TILT PAD", trailing = "DRAG")
+                    Spacer(modifier = Modifier.height(10.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(110.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(VoidBlack)
-                            .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
+                            .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
                             .pointerInput(Unit) {
                                 detectDragGestures { change, _ ->
                                     val cx = size.width * 0.5f
@@ -442,19 +391,96 @@ fun LabScreen(app: GlyphStudioApp) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
                                 modifier = Modifier
-                                    .size(10.dp)
+                                    .size(9.dp)
                                     .clip(CircleShape)
                                     .background(NothingRed)
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "DRAG HERE TO STEER GRAVITY",
+                                text = "DRAG TO STEER GRAVITY",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextMuted
+                                color = TextSecondary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(6.dp)) }
+    }
+
+    // Secondary visualizer tuning sliders & input source tucked inside a clean ModalBottomSheet
+    if (showTuningSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showTuningSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceObsidian,
+            scrimColor = Color.Black.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = "TUNING",
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    softWrap = false
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader(title = "INPUT SOURCE", trailing = activeSource)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VisualizerSource.entries.forEach { src ->
+                            StudioChip(
+                                label = src.label,
+                                selected = sourcePref == src,
+                                onClick = { app.audioVisualizerEngine.setSourcePreference(src) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                LabeledSliderRow(
+                    label = "Sensitivity",
+                    valueText = "${"%.2f".format(sensitivity)}x",
+                    value = sensitivity,
+                    valueRange = 0.3f..2.5f,
+                    onValueChange = { app.audioVisualizerEngine.setSensitivity(it) }
+                )
+                LabeledSliderRow(
+                    label = "Decay smoothness",
+                    valueText = "${(decaySmoothness * 100).roundToInt()}%",
+                    value = decaySmoothness,
+                    valueRange = 0.1f..0.95f,
+                    onValueChange = { app.audioVisualizerEngine.setDecaySmoothness(it) }
+                )
+                LabeledSliderRow(
+                    label = "Max brightness",
+                    valueText = "${(maxBrightness * 100).roundToInt()}%",
+                    value = maxBrightness,
+                    valueRange = 0.1f..1.0f,
+                    onValueChange = { app.audioVisualizerEngine.setMaxBrightness(it) }
+                )
+
+                StudioActionButton(
+                    label = "Done",
+                    primary = true,
+                    onClick = { showTuningSheet = false },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -482,21 +508,32 @@ private fun PeakEnergyBar(label: String, value: Float, peak: Float) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             Text(
-                text = "${(value * 100).roundToInt()}% (PK ${(peak * 100).roundToInt()})",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextPrimary
+                text = label,
+                fontFamily = NDotFamily,
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+                color = TextSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "${(value * 100).roundToInt()}%",
+                fontFamily = NDotFamily,
+                fontSize = 10.5.sp,
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false
             )
         }
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(9.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .height(8.dp)
+                .clip(CircleShape)
                 .background(VoidBlack)
-                .border(1.dp, HairlineBorder, RoundedCornerShape(4.dp))
+                .border(1.dp, HairlineBorder, CircleShape)
         ) {
             Box(
                 modifier = Modifier
@@ -504,7 +541,6 @@ private fun PeakEnergyBar(label: String, value: Float, peak: Float) {
                     .fillMaxHeight()
                     .background(if (value > 0.78f) NothingRed else GlyphWhite)
             )
-            // Peak-hold marker dot
             if (peak > 0.05f) {
                 Box(
                     modifier = Modifier
@@ -538,14 +574,21 @@ private fun LabeledSliderRow(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary
+                text = label,
+                fontFamily = SansFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = valueText,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextPrimary
+                fontFamily = NDotFamily,
+                fontSize = 11.5.sp,
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false
             )
         }
         StudioSlider(

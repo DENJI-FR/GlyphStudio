@@ -171,38 +171,38 @@ fun EditorScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header + Live Hardware Sync switch + Reset
+        // Compact status + Live Hardware Sync switch + Reset
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "Editor", style = MaterialTheme.typography.headlineSmall)
-                    val segInfo = selectedSegment?.let {
-                        "${GlyphMapping.labelOf(it)} · CH $it · ${(canvasFrame[it] * 100).roundToInt()}%"
-                    } ?: "Tap or drag segments"
-                    Text(
-                        text = segInfo,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selectedSegment != null) TextPrimary else TextMuted
-                    )
-                }
+                val segInfo = selectedSegment?.let {
+                    "${GlyphMapping.labelOf(it)} · ${(canvasFrame[it] * 100).roundToInt()}%"
+                } ?: "TAP OR DRAG"
+                Text(
+                    text = segInfo,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (selectedSegment != null) TextPrimary else TextMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(1f)
+                )
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Sync",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (liveSync) TextPrimary else TextMuted
+                        text = "SYNC",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (liveSync) TextPrimary else TextMuted,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Switch(
                         checked = liveSync,
@@ -228,30 +228,32 @@ fun EditorScreen(app: GlyphStudioApp) {
             }
         }
 
-        // Main Interactive 36-Segment Canvas (floating cleanly on AMOLED black)
+        // Main Interactive 36-Segment Canvas inside breathable hero card
         item(key = "editor_canvas") {
             val displayFrame = remember(canvasRevision) { canvasFrame }
-            GlyphRingCanvas(
-                frame = displayFrame,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                masterBrightness = masterBrightness,
-                interactive = true,
-                showCameraModule = true,
-                showLabels = true,
-                showArcGuides = false,
-                selectedSegment = selectedSegment,
-                onSegmentTap = { idx -> applyAtSegment(idx, isTap = true, pushUndo = true) },
-                onSegmentDrag = { idx, isFirstDragSample ->
-                    applyAtSegment(idx, isTap = false, pushUndo = isFirstDragSample)
-                }
-            )
+            com.glyphstudio.app.ui.components.NothingHeroCard {
+                GlyphRingCanvas(
+                    frame = displayFrame,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    masterBrightness = masterBrightness,
+                    interactive = true,
+                    showCameraModule = true,
+                    showLabels = true,
+                    showArcGuides = false,
+                    selectedSegment = selectedSegment,
+                    onSegmentTap = { idx -> applyAtSegment(idx, isTap = true, pushUndo = true) },
+                    onSegmentDrag = { idx, isFirstDragSample ->
+                        applyAtSegment(idx, isTap = false, pushUndo = isFirstDragSample)
+                    }
+                )
+            }
         }
 
         // Tool Palette + Undo/Redo + Mirror
         item {
-            FrostedCard(padding = 14.dp) {
+            FrostedCard(padding = 20.dp) {
                 SectionHeader(title = "Tools", trailing = activeTool.label)
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
@@ -350,7 +352,7 @@ fun EditorScreen(app: GlyphStudioApp) {
 
         // Per-Segment Brightness (0%–100% for gradient tails)
         item {
-            FrostedCard(padding = 14.dp) {
+            FrostedCard(padding = 20.dp) {
                 SectionHeader(
                     title = "Brush Brightness",
                     trailing = "${(brushBrightness * 100).roundToInt()}%"

@@ -121,8 +121,8 @@ fun PlayScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Row(
@@ -130,7 +130,17 @@ fun PlayScreen(app: GlyphStudioApp) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "Play", style = MaterialTheme.typography.headlineSmall)
+                MinimalTabRow(
+                    tabs = listOf("React", "Physics", "Morse", "BPM"),
+                    selectedIndex = section,
+                    onSelect = { idx ->
+                        section = idx
+                        app.physicsEngine.stop(clearHardware = false)
+                        app.playEngine.stopAll(clearHardware = false)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 ResetSettingsButton(
                     compact = true,
                     onClick = { showResetDialog = true }
@@ -138,35 +148,23 @@ fun PlayScreen(app: GlyphStudioApp) {
             }
         }
 
-        // Minimal underline mode switcher
+        // Spacious hero ring preview
         item {
-            MinimalTabRow(
-                tabs = listOf("React", "Physics", "Morse", "BPM"),
-                selectedIndex = section,
-                onSelect = { idx ->
-                    section = idx
-                    app.physicsEngine.stop(clearHardware = false)
-                    app.playEngine.stopAll(clearHardware = false)
-                },
-                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
-            )
-        }
-
-        // Open-space live ring preview
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 42.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                GlyphRingCanvas(
-                    frame = liveFrame,
-                    masterBrightness = masterBrightness,
-                    showCameraModule = true,
-                    showArcGuides = false,
-                    tiltIndicator = if (section == 1) tiltX to tiltY else null
-                )
+            com.glyphstudio.app.ui.components.NothingHeroCard {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 42.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlyphRingCanvas(
+                        frame = liveFrame,
+                        masterBrightness = masterBrightness,
+                        showCameraModule = true,
+                        showArcGuides = false,
+                        tiltIndicator = if (section == 1) tiltX to tiltY else null
+                    )
+                }
             }
         }
 

@@ -133,9 +133,9 @@ fun ToysScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack)
-            .padding(top = 16.dp, bottom = 12.dp)
+            .padding(top = 6.dp, bottom = 8.dp)
     ) {
-        // Minimal Header
+        // Compact Sub-Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -143,26 +143,25 @@ fun ToysScreen(app: GlyphStudioApp) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(text = "Toys", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    text = if (activeToy != null) "${activeToy!!.shortLabel} active" else "Swipe to choose",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (activeToy != null) NothingRed else TextMuted
-                )
-            }
+            Text(
+                text = if (activeToy != null) "${activeToy!!.shortLabel.uppercase()} ACTIVE" else "SWIPE TO CHOOSE",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (activeToy != null) NothingRed else TextMuted,
+                maxLines = 1,
+                softWrap = false
+            )
             ResetSettingsButton(
                 compact = true,
                 onClick = { showResetDialog = true }
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Swipeable Nothing OS Card Deck
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = 32.dp),
+            contentPadding = PaddingValues(horizontal = 28.dp),
             pageSpacing = 14.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -175,18 +174,18 @@ fun ToysScreen(app: GlyphStudioApp) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(28.dp))
                     .background(SurfaceObsidian)
                     .border(
                         width = 1.dp,
-                        color = if (isThisActive) HairlineBorder else HairlineSubtle,
-                        shape = RoundedCornerShape(22.dp)
+                        color = if (isThisActive) NothingRed else HairlineBorder,
+                        shape = RoundedCornerShape(28.dp)
                     )
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -198,9 +197,10 @@ fun ToysScreen(app: GlyphStudioApp) {
                     ) {
                         Text(
                             text = "0${page + 1} / 0${toys.size}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            color = TextMuted
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextMuted,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (isThisActive) {

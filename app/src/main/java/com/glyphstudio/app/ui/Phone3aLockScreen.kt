@@ -54,25 +54,31 @@ fun Phone3aLockScreen(onRecheck: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            GlyphRingCanvas(
-                frame = mutedRing,
-                modifier = Modifier.size(216.dp),
-                showCameraModule = true,
-                showArcGuides = false
-            )
+            com.glyphstudio.app.ui.components.NothingHeroCard(
+                modifier = Modifier.fillMaxWidth(0.86f)
+            ) {
+                GlyphRingCanvas(
+                    frame = mutedRing,
+                    modifier = Modifier.size(188.dp),
+                    showCameraModule = true,
+                    showArcGuides = false
+                )
+            }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(NothingRed)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Phone (3a) required",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = TextPrimary
+                    text = "PHONE (3A)",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 

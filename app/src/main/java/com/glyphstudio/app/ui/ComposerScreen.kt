@@ -133,7 +133,7 @@ fun ComposerScreen(app: GlyphStudioApp) {
                     app.composerEngine.pause()
                 }
             },
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp)
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 6.dp)
         )
 
         if (section == 0) {

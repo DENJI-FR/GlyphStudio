@@ -27,20 +27,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -75,11 +79,16 @@ import com.glyphstudio.app.service.GlyphNotificationListenerService
 import com.glyphstudio.app.service.GlyphQuickTileService
 import com.glyphstudio.app.service.RecordingIndicatorService
 import com.glyphstudio.app.system.GlyphWidgetReceiver
+import com.glyphstudio.app.ui.components.ConnectionInfoSheet
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
 import com.glyphstudio.app.ui.components.MinimalTabRow
+import com.glyphstudio.app.ui.components.NothingAccordionCard
+import com.glyphstudio.app.ui.components.NothingHeroCard
+import com.glyphstudio.app.ui.components.NothingPillSwitch
+import com.glyphstudio.app.ui.components.NothingSettingRow
+import com.glyphstudio.app.ui.components.NothingTopBar
 import com.glyphstudio.app.ui.components.ResetConfirmDialog
-import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
 import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioChip
@@ -87,15 +96,19 @@ import com.glyphstudio.app.ui.components.StudioSlider
 import com.glyphstudio.app.ui.theme.ConnectedGreen
 import com.glyphstudio.app.ui.theme.GlyphWhite
 import com.glyphstudio.app.ui.theme.HairlineBorder
+import com.glyphstudio.app.ui.theme.NDotFamily
 import com.glyphstudio.app.ui.theme.NothingRed
+import com.glyphstudio.app.ui.theme.NothingRedDim
+import com.glyphstudio.app.ui.theme.SansFamily
 import com.glyphstudio.app.ui.theme.SurfaceElevated
-import com.glyphstudio.app.ui.theme.TextMuted
+import com.glyphstudio.app.ui.theme.SurfaceObsidian
 import com.glyphstudio.app.ui.theme.TextPrimary
 import com.glyphstudio.app.ui.theme.TextSecondary
 import com.glyphstudio.app.ui.theme.VoidBlack
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UtilitiesScreen(app: GlyphStudioApp) {
     val context = LocalContext.current
@@ -104,7 +117,18 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
 
     var section by remember { mutableIntStateOf(0) } // 0 = System, 1 = Flex, 2 = Bridge
     var showResetDialog by remember { mutableStateOf(false) }
+    var showConnectionSheet by remember { mutableStateOf(false) }
 
+    // Clean progressive-disclosure sheets & accordions
+    var showRecConfigSheet by remember { mutableStateOf(false) }
+    var recDiagnosticsExpanded by remember { mutableStateOf(false) }
+    var showTimerSheet by remember { mutableStateOf(false) }
+    var showTileModeSheet by remember { mutableStateOf(false) }
+    var showShutterSheet by remember { mutableStateOf(false) }
+    var bridgeIntentsExpanded by remember { mutableStateOf(false) }
+
+    val connectionState by app.glyphController.connectionState.collectAsState()
+    val lastError by app.glyphController.lastError.collectAsState()
     val liveFrame by app.glyphController.frame.collectAsState()
     val masterBrightness by app.glyphController.masterBrightness.collectAsState()
 
@@ -203,7 +227,6 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
         app.flexEngine.startRadar()
     }
 
-    // Refresh Notification Access, Usage Access & Accessibility watcher states on returning from Settings.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -224,445 +247,212 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = "Utilities", style = MaterialTheme.typography.headlineSmall)
-                ResetSettingsButton(
-                    compact = true,
-                    onClick = { showResetDialog = true }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                NothingTopBar(
+                    title = "TOOLS",
+                    connectionState = connectionState,
+                    isRecordingActive = recBlinking,
+                    onStatusDotClick = { showConnectionSheet = true },
+                    onResetClick = { showResetDialog = true }
+                )
+                MinimalTabRow(
+                    tabs = listOf("System", "Flex", "Bridge"),
+                    selectedIndex = section,
+                    onSelect = { idx -> section = idx }
                 )
             }
         }
 
+        // Compact breathable hero ring preview
         item {
-            MinimalTabRow(
-                tabs = listOf("System", "Flex", "Bridge"),
-                selectedIndex = section,
-                onSelect = { idx -> section = idx },
-                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
-            )
-        }
-
-        // Shared open-space live ring preview
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 64.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                GlyphRingCanvas(
-                    frame = liveFrame,
-                    masterBrightness = masterBrightness,
-                    showCameraModule = true,
-                    showArcGuides = false
-                )
+            NothingHeroCard {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 64.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlyphRingCanvas(
+                        frame = liveFrame,
+                        masterBrightness = masterBrightness,
+                        showCameraModule = true,
+                        showArcGuides = false
+                    )
+                }
             }
         }
 
         if (section == 0) {
             // ==================== SYSTEM ====================
 
-            // Recording Indicator Light (Strip B single-pixel camcorder tally)
+            // Spotless Recording Indicator Card (secondary options moved into ModalBottomSheet)
             item {
-                val recStatusText = when {
-                    recBlinking -> "Recording — Strip B tally blinking"
-                    recYielding -> "Recording detected — yielding to active session"
-                    recServiceRunning || recEnabled -> "Standing by (${recMode.label})"
-                    else -> "Off · Full Strip B tally (31–35)"
-                }
                 val briPct = (recBrightness * 100f).roundToInt()
+                val targetLabel = if (recPixel == RecordingIndicatorDefaults.FULL_B_STRIP) {
+                    "Full B"
+                } else {
+                    "B${recPixel - 30}"
+                }
+                val recSubtitle = when {
+                    recBlinking -> "Blinking live on $targetLabel"
+                    recYielding -> "Yielding to active session"
+                    recServiceRunning || recEnabled -> "Armed · ${recMode.label}"
+                    else -> "Tally light on Strip B"
+                }
 
                 FrostedCard(
-                    padding = 14.dp,
-                    borderColor = if (recBlinking || recPreviewRunning) NothingRed else HairlineBorder,
-                    backgroundColor = VoidBlack
+                    borderColor = if (recBlinking || recPreviewRunning) NothingRed else HairlineBorder
                 ) {
                     SectionHeader(
-                        title = "Recording Indicator",
+                        title = "REC INDICATOR",
                         trailing = when {
                             recBlinking -> "LIVE"
                             recServiceRunning || recEnabled -> "ARMED"
-                            else -> "STRIP B"
+                            else -> "OFF"
                         },
                         accentRed = recBlinking || recServiceRunning || recEnabled
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    ToggleRow(
-                        title = "Camcorder Tally Light",
-                        subtitle = recStatusText,
-                        checked = recEnabled,
-                        onCheckedChange = { checked ->
-                            if (checked) {
-                                if (RecordingIndicatorService.hasNotificationPermission(context)) {
-                                    scope.launch { app.animationStore.setRecIndicatorEnabled(true) }
-                                    val started = RecordingIndicatorService.start(context)
-                                    if (!started) {
-                                        Toast.makeText(context, "Could not start Recording Indicator", Toast.LENGTH_SHORT).show()
+                    Spacer(modifier = Modifier.height(10.dp))
+                    NothingSettingRow(
+                        title = "Recording Indicator",
+                        subtitle = recSubtitle,
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = recEnabled,
+                                accentRed = recBlinking,
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        if (RecordingIndicatorService.hasNotificationPermission(context)) {
+                                            scope.launch { app.animationStore.setRecIndicatorEnabled(true) }
+                                            val started = RecordingIndicatorService.start(context)
+                                            if (!started) {
+                                                Toast.makeText(context, "Could not start Recording Indicator", Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
+                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    } else {
+                                        scope.launch { app.animationStore.setRecIndicatorEnabled(false) }
+                                        RecordingIndicatorService.stop(context)
                                     }
-                                } else {
-                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
-                            } else {
-                                scope.launch { app.animationStore.setRecIndicatorEnabled(false) }
-                                RecordingIndicatorService.stop(context)
-                            }
+                            )
                         }
                     )
+                    HorizontalDivider(
+                        color = HairlineBorder,
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    NothingSettingRow(
+                        title = "Configure tally",
+                        subtitle = "Target, blink style, mode & watcher",
+                        trailingText = "$targetLabel · $briPct%",
+                        showChevron = true,
+                        onClick = { showRecConfigSheet = true }
+                    )
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+            // Collapsed-by-default Diagnostics Accordion (raw logs tucked cleanly away)
+            item {
+                val watcherActive = watcherConnected || cameraWatcherEnabled
+                NothingAccordionCard(
+                    title = "Diagnostics",
+                    subtitle = if (watcherActive) "Watcher enabled · tap for live logs" else "Tap to inspect camera & mic logs",
+                    expanded = recDiagnosticsExpanded,
+                    onToggle = { recDiagnosticsExpanded = !recDiagnosticsExpanded }
+                ) {
+                    val displayFgPkg = if (watcherConnected && watcherFgPkg != "NONE") watcherFgPkg else recFgPkg
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(SurfaceElevated)
-                            .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(VoidBlack)
+                            .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
+                            .padding(14.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Service: ${if (recServiceRunning) "Running" else "Stopped"}",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = if (recServiceRunning) TextPrimary else TextMuted
-                                )
-                                Text(
-                                    text = "Rear Cam: ${if (recRearCamOpen) "Open" else "Closed"}",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = if (recRearCamOpen) TextPrimary else TextMuted
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            DiagLine("Service", if (recServiceRunning) "Running" else "Stopped", recServiceRunning)
+                            DiagLine("Rear Cam", if (recRearCamOpen) "Open" else "Closed", recRearCamOpen)
+                            DiagLine("micActive", "$recMicActive", recMicActive)
+                            DiagLine("Glyph", if (recBlinking || recPreviewRunning) "Blinking" else "Idle", recBlinking || recPreviewRunning, red = true)
+                            DiagLine("fgPkg", displayFgPkg, displayFgPkg == CameraWatcherAccessibilityService.STOCK_CAMERA_PACKAGE, red = displayFgPkg == CameraWatcherAccessibilityService.STOCK_CAMERA_PACKAGE)
+                            DiagLine("lastCameraEvent", recLastCameraEvent, recLastCameraEvent != "NONE")
+                            DiagLine(
+                                "activeCamIds",
+                                if (recActiveCamIds.isEmpty()) "[]" else recActiveCamIds.sorted().joinToString(prefix = "[", postfix = "]"),
+                                recActiveCamIds.isNotEmpty()
+                            )
+                            if (watcherConnected || usageAccessGranted) {
+                                DiagLine("Nothing Cam", if (recNothingCamActive) "Yes" else "No", recNothingCamActive, red = recNothingCamActive)
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "micActive: $recMicActive",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = if (recMicActive) TextPrimary else TextMuted
-                                )
-                                Text(
-                                    text = "Glyph: ${if (recBlinking || recPreviewRunning) "Blinking" else "Idle"}",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = if (recBlinking || recPreviewRunning) NothingRed else TextMuted
-                                )
-                            }
-                            val displayFgPkg = if (watcherConnected && watcherFgPkg != "NONE") watcherFgPkg else recFgPkg
-                            Text(
-                                text = "fgPkg: $displayFgPkg",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = if (displayFgPkg == CameraWatcherAccessibilityService.STOCK_CAMERA_PACKAGE) {
-                                    NothingRed
-                                } else if (displayFgPkg != "NONE") {
-                                    TextPrimary
-                                } else {
-                                    TextMuted
-                                }
-                            )
-                            Text(
-                                text = "lastCameraEvent: $recLastCameraEvent",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = if (recLastCameraEvent != "NONE") TextPrimary else TextMuted
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "activeCamIds: ${
-                                        if (recActiveCamIds.isEmpty()) "[]"
-                                        else recActiveCamIds.sorted().joinToString(prefix = "[", postfix = "]")
-                                    }",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = if (recActiveCamIds.isNotEmpty()) TextPrimary else TextMuted
-                                )
-                                if (watcherConnected || usageAccessGranted) {
-                                    Text(
-                                        text = "Nothing Cam: ${if (recNothingCamActive) "Yes" else "No"}",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        color = if (recNothingCamActive) NothingRed else TextMuted
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "stockRec: $stockRec",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = if (stockRec) NothingRed else TextMuted
-                            )
-                            Text(
-                                text = "matchedText: \"$matchedText\"",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = if (matchedText.isNotEmpty()) TextPrimary else TextMuted,
-                                maxLines = 1
-                            )
+                            DiagLine("stockRec", "$stockRec", stockRec, red = stockRec)
+                            DiagLine("matchedText", "\"$matchedText\"", matchedText.isNotEmpty())
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val watcherActive = watcherConnected || cameraWatcherEnabled
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceElevated)
-                            .border(
-                                width = 1.dp,
-                                color = if (watcherActive) ConnectedGreen.copy(alpha = 0.55f) else HairlineBorder,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .clickable {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                }.onFailure {
-                                    Toast.makeText(
-                                        context,
-                                        "Open Settings → Accessibility → Glyph3A Stock Camera Watcher",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Stock Camera Watcher",
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = if (watcherActive) "Enabled" else "Tap to Enable",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            color = if (watcherActive) ConnectedGreen else NothingRed
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Target Pixel (tap to flash ~1s)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        (31..35).forEach { idx ->
-                            StudioChip(
-                                label = "$idx",
-                                selected = recPixel == idx,
-                                accentColor = GlyphWhite,
-                                selectedTextColor = VoidBlack,
-                                padding = PaddingValues(horizontal = 4.dp, vertical = 9.dp),
-                                onClick = {
-                                    scope.launch { app.animationStore.setRecIndicatorPixel(idx) }
-                                    app.flashIndicatorPixel(idx, recBrightness)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        StudioChip(
-                            label = "Full B",
-                            selected = recPixel == RecordingIndicatorDefaults.FULL_B_STRIP,
-                            accentColor = GlyphWhite,
-                            selectedTextColor = VoidBlack,
-                            padding = PaddingValues(horizontal = 6.dp, vertical = 9.dp),
-                            onClick = {
-                                scope.launch {
-                                    app.animationStore.setRecIndicatorPixel(RecordingIndicatorDefaults.FULL_B_STRIP)
-                                }
-                                app.flashIndicatorPixel(RecordingIndicatorDefaults.FULL_B_STRIP, recBrightness)
-                            },
-                            modifier = Modifier.weight(1.35f)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (recPixel == RecordingIndicatorDefaults.FULL_B_STRIP) {
-                            "Target: Full Strip B (B1–B5 · indices 31..35)"
-                        } else {
-                            "Target: B${recPixel - 30} (SDK index $recPixel)"
-                        },
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = TextMuted
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Blink Style",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        RecordingBlinkStyle.entries.forEach { style ->
-                            StudioChip(
-                                label = style.label,
-                                selected = recStyle == style,
-                                onClick = {
-                                    scope.launch { app.animationStore.setRecIndicatorStyle(style) }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Brightness",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
-                        Text(
-                            text = "$briPct%",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = TextPrimary
-                        )
-                    }
-                    StudioSlider(
-                        value = recBrightness,
-                        valueRange = 0.10f..1.0f,
-                        onValueChange = { value ->
-                            scope.launch { app.animationStore.setRecIndicatorBrightness(value) }
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Detection Mode",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        RecordingDetectionMode.entries.forEach { mode ->
-                            StudioChip(
-                                label = mode.label,
-                                selected = recMode == mode,
-                                padding = PaddingValues(horizontal = 4.dp, vertical = 9.dp),
-                                onClick = {
-                                    scope.launch { app.animationStore.setRecIndicatorMode(mode) }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = recMode.subtitle,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = TextMuted
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
                     StudioActionButton(
-                        label = if (recPreviewRunning) "Testing Blink…" else "Test Blink (3s)",
-                        primary = !recPreviewRunning,
-                        enabled = !recPreviewRunning,
+                        label = if (watcherActive) "Watcher Enabled" else "Enable Stock Camera Watcher",
+                        primary = !watcherActive,
                         onClick = {
-                            app.testIndicatorBlink(
-                                pixel = recPixel,
-                                style = recStyle,
-                                brightness = recBrightness
-                            )
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    "Settings → Accessibility → Glyph3A Stock Camera Watcher",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Battery Progress Gauge (Arc C 0..19)
+            // Battery Gauge
             item {
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "Battery Gauge",
-                        trailing = if (isCharging) "$batteryPercent% • CHARGING" else "$batteryPercent% • ARC C"
+                        title = "BATTERY",
+                        trailing = if (isCharging) "CHARGING" else "ARC C"
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Text(
-                            text = "$batteryPercent%",
-                            style = MaterialTheme.typography.displaySmall,
-                            color = if (isCharging) ConnectedGreen else TextPrimary
-                        )
-                        Text(
-                            text = "Mapped smoothly to C1–C20 (0..19)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    StudioActionButton(
-                        label = if (batteryGaugeActive) "Stop Battery Gauge" else "Show Battery on Arc C",
-                        primary = !batteryGaugeActive,
-                        danger = batteryGaugeActive,
-                        onClick = {
-                            if (batteryGaugeActive) {
-                                app.utilityEngine.stopBatteryGauge(clearHardware = true)
-                            } else {
-                                app.stopActiveGenerators(clearHardware = false)
-                                app.utilityEngine.startBatteryGauge()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                    Spacer(modifier = Modifier.height(10.dp))
+                    NothingSettingRow(
+                        title = "$batteryPercent%",
+                        subtitle = "Map live battery level onto C1–C20",
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = batteryGaugeActive,
+                                onCheckedChange = { on ->
+                                    if (on) {
+                                        app.stopActiveGenerators(clearHardware = false)
+                                        app.utilityEngine.startBatteryGauge()
+                                    } else {
+                                        app.utilityEngine.stopBatteryGauge(clearHardware = true)
+                                    }
+                                }
+                            )
+                        }
                     )
                 }
             }
 
-            // Pomodoro / Focus Countdown Timer + Flip-to-Glyph
+            // Focus Timer
             item {
                 val mm = timerRemainingSec / 60
                 val ss = timerRemainingSec % 60
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "Focus Timer",
+                        title = "FOCUS TIMER",
                         trailing = if (timerRunning) "RUNNING" else "READY",
                         accentRed = timerRunning
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -671,51 +461,12 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                         Text(
                             text = "%02d:%02d".format(mm, ss),
                             style = MaterialTheme.typography.displaySmall,
-                            color = if (timerRunning) NothingRed else TextPrimary
+                            color = if (timerRunning) NothingRed else TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        Text(
-                            text = "Ring shrinks to 00:00\nthen pulses on finish",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StudioChip(
-                            label = "15s",
-                            selected = timerDurationSec == 15,
-                            onClick = { app.utilityEngine.setTimerCustomSeconds(15) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        listOf(5, 15, 25, 45).forEach { mins ->
-                            StudioChip(
-                                label = "${mins}m",
-                                selected = timerDurationSec == mins * 60,
-                                onClick = { app.utilityEngine.setTimerPresetMinutes(mins) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    ToggleRow(
-                        title = "Flip-to-Glyph Trigger",
-                        subtitle = "Starts timer automatically when placed face-down",
-                        checked = flipToGlyphEnabled,
-                        onCheckedChange = { checked ->
-                            app.utilityEngine.setFlipToGlyphEnabled(checked)
-                            scope.launch { app.animationStore.setFlipFocusEnabled(checked) }
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         StudioActionButton(
-                            label = if (timerRunning) "Pause" else "Start Focus",
+                            label = if (timerRunning) "Pause" else "Start",
                             primary = !timerRunning,
                             onClick = {
                                 if (timerRunning) {
@@ -724,94 +475,111 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                     app.stopActiveGenerators(clearHardware = false)
                                     app.utilityEngine.startTimer()
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        StudioActionButton(
-                            label = "Reset",
-                            danger = true,
-                            onClick = { app.utilityEngine.stopTimer(clearHardware = true) },
-                            modifier = Modifier.weight(0.75f)
+                            }
                         )
                     }
+                    HorizontalDivider(
+                        color = HairlineBorder,
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                    NothingSettingRow(
+                        title = "Timer options",
+                        subtitle = if (flipToGlyphEnabled) "Flip-to-Glyph on · presets & reset" else "Presets, Flip-to-Glyph & reset",
+                        trailingText = if (timerDurationSec < 60) "${timerDurationSec}s" else "${timerDurationSec / 60}m",
+                        showChevron = true,
+                        onClick = { showTimerSheet = true }
+                    )
                 }
             }
 
-            // System Gauges: Volume Mirror, Notification Progress, VIP App/Sender Bindings
+            // System Gauges (clean single-column capsule rows)
             item {
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "System Gauges",
-                        trailing = if (notifAccessGranted) "ACCESS ON" else "OPTIONAL"
+                        title = "SYSTEM",
+                        trailing = if (notifAccessGranted) "ON" else "OPTIONAL"
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    ToggleRow(
-                        title = "Volume Change Mirror",
-                        subtitle = "Mirrors media/ring volume onto Arc C for 1.5s",
-                        checked = volumeMirrorEnabled,
-                        onCheckedChange = { checked ->
-                            app.systemFeedbackEngine.setVolumeMirrorEnabled(checked)
-                            scope.launch { app.animationStore.setVolumeMirrorEnabled(checked) }
+                    NothingSettingRow(
+                        title = "Volume mirror",
+                        subtitle = "Show media volume on Arc C",
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = volumeMirrorEnabled,
+                                onCheckedChange = { checked ->
+                                    app.systemFeedbackEngine.setVolumeMirrorEnabled(checked)
+                                    scope.launch { app.animationStore.setVolumeMirrorEnabled(checked) }
+                                }
+                            )
                         }
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ToggleRow(
-                        title = "Ongoing Progress Mirror",
-                        subtitle = "Downloads & transfers show on Arc C",
-                        checked = notifProgressEnabled,
-                        onCheckedChange = { checked ->
-                            scope.launch { app.animationStore.setNotifProgressEnabled(checked) }
+                    HorizontalDivider(color = HairlineBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 6.dp))
+                    NothingSettingRow(
+                        title = "Progress mirror",
+                        subtitle = "Downloads & transfers on Arc C",
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = notifProgressEnabled,
+                                onCheckedChange = { checked ->
+                                    scope.launch { app.animationStore.setNotifProgressEnabled(checked) }
+                                }
+                            )
                         }
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StudioActionButton(
-                            label = if (notifAccessGranted) "Access Active" else "Notification Access",
-                            primary = !notifAccessGranted,
-                            onClick = {
-                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        StudioActionButton(
-                            label = "Add VIP Rule",
-                            onClick = {
-                                vipKeyword = ""
-                                selectedVipTargetIdx = 0
-                                showAddVipDialog = true
-                            },
-                            modifier = Modifier.weight(0.85f)
-                        )
-                    }
-
+                    HorizontalDivider(color = HairlineBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 6.dp))
+                    NothingSettingRow(
+                        title = "Notification access",
+                        subtitle = if (notifAccessGranted) "Listener active" else "Required for progress & VIP rules",
+                        trailingText = if (notifAccessGranted) "On" else "Grant",
+                        showChevron = true,
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
+                    )
+                    HorizontalDivider(color = HairlineBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 6.dp))
+                    NothingSettingRow(
+                        title = "VIP rules",
+                        subtitle = if (vipRules.isEmpty()) "Bind sender or app to a pattern" else "${vipRules.size} active rule(s)",
+                        trailingText = "Add",
+                        showChevron = true,
+                        onClick = {
+                            vipKeyword = ""
+                            selectedVipTargetIdx = 0
+                            showAddVipDialog = true
+                        }
+                    )
                     if (vipRules.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             vipRules.forEach { rule ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(SurfaceElevated)
-                                        .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(VoidBlack)
+                                        .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = rule.matchText,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            color = TextPrimary
+                                            fontFamily = SansFamily,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 13.sp,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "→ ${rule.sequenceName}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary
+                                            text = rule.sequenceName,
+                                            fontFamily = SansFamily,
+                                            fontSize = 11.5.sp,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Icon(
@@ -831,45 +599,26 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                 }
             }
 
-            // Quick Settings Tile ("Glyph3A")
+            // Quick Settings Tile + Widget
             item {
                 val lastSeqName = sequences.find { it.id == lastSequenceId }?.name
                     ?: sequences.firstOrNull()?.name
-                    ?: "Last Animator Preset"
-                FrostedCard(padding = 14.dp) {
-                    SectionHeader(title = "Quick Settings Tile", trailing = "GLYPH3A")
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = when (quickTileMode) {
-                            QuickTileMode.GLYPH_TOYS -> "Single tap cycles: 8-Ball → Spin → Dice → Level → Tug → Sun → Pet → Lie → Drums → Off."
-                            QuickTileMode.VISUALIZER -> "Single tap toggles the Pro FFT Music Visualizer (requires audio permission)."
-                            QuickTileMode.TORCH -> "Single tap toggles full 36-LED Glyph Torch."
-                            QuickTileMode.LAST_SEQUENCE -> "Single tap replays: $lastSeqName"
-                        },
-                        style = MaterialTheme.typography.bodySmall
+                    ?: "Last preset"
+                FrostedCard {
+                    SectionHeader(title = "SHORTCUTS", trailing = "GLYPH3A")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    NothingSettingRow(
+                        title = "Quick Settings tile",
+                        subtitle = if (quickTileMode == QuickTileMode.LAST_SEQUENCE) lastSeqName else quickTileMode.label,
+                        trailingText = "Change",
+                        showChevron = true,
+                        onClick = { showTileModeSheet = true }
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuickTileMode.entries.forEach { mode ->
-                            StudioChip(
-                                label = if (mode == QuickTileMode.GLYPH_TOYS) "Cycle Glyph Toy" else mode.label,
-                                selected = mode == quickTileMode,
-                                accentColor = NothingRed,
-                                selectedTextColor = GlyphWhite,
-                                onClick = {
-                                    scope.launch {
-                                        app.animationStore.setQuickTileMode(mode)
-                                        GlyphQuickTileService.requestUpdate(context)
-                                    }
-                                    Toast.makeText(context, "Glyph3A mode: ${mode.label}", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    StudioActionButton(
-                        label = "Add \"Glyph3A\" Tile",
+                    HorizontalDivider(color = HairlineBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 8.dp))
+                    NothingSettingRow(
+                        title = "Add Glyph3A tile",
+                        subtitle = "Pin to notification shade",
+                        showChevron = true,
                         onClick = {
                             val sbm = context.getSystemService(StatusBarManager::class.java)
                             if (sbm != null) {
@@ -889,48 +638,14 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                             } else {
                                 Toast.makeText(context, "Add Glyph3A from Quick Settings edit", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            // Home-Screen Widget (Glance)
-            item {
-                FrostedCard(padding = 14.dp) {
-                    SectionHeader(title = "Home-Screen Widget", trailing = "GLANCE 4×1")
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Pin the compact GlyphStudio controller widget to toggle Torch, replay your last preset, or shut off all LEDs from the home screen.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(VoidBlack)
-                            .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
-                            .padding(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("GLYPHSTUDIO", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp, color = GlyphWhite)
-                            Text("○ IDLE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp, color = TextMuted)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            WidgetPreviewPill("TORCH", Modifier.weight(1f))
-                            WidgetPreviewPill("PRESET", Modifier.weight(1f))
-                            WidgetPreviewPill("OFF", Modifier.weight(1f), danger = true)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    StudioActionButton(
-                        label = "Pin Widget to Home Screen",
-                        primary = true,
+                    )
+                    HorizontalDivider(color = HairlineBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 8.dp))
+                    NothingSettingRow(
+                        title = "Home-screen widget",
+                        subtitle = "Torch, preset & all-off (4×1)",
+                        trailingText = "Pin",
+                        showChevron = true,
                         onClick = {
                             val awm = AppWidgetManager.getInstance(context)
                             val provider = ComponentName(context, GlyphWidgetReceiver::class.java)
@@ -939,40 +654,36 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                             } else {
                                 Toast.makeText(
                                     context,
-                                    "Long-press your home screen → Widgets → GlyphStudio",
+                                    "Long-press home screen → Widgets → GlyphStudio",
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                        }
                     )
                 }
             }
         } else if (section == 1) {
             // ==================== FLEX ====================
 
-            // Breathing Horizon (Bedside Mode)
             item {
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "Breathing Horizon",
-                        trailing = if (bedsideEnabled) "ARMED" else "BEDSIDE",
+                        title = "EXTRAS",
+                        trailing = if (bedsidePreview) "PREVIEW" else "AMBIENT",
                         accentRed = bedsidePreview
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = bedsideStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (bedsideEnabled || bedsidePreview) TextPrimary else TextSecondary
-                    )
                     Spacer(modifier = Modifier.height(8.dp))
-                    ToggleRow(
-                        title = "Night Bedside Charging",
-                        subtitle = "Ultra-dim 3%–8% Arc C tide face-down · auto-off at 100%",
-                        checked = bedsideEnabled,
-                        onCheckedChange = { checked ->
-                            app.flexEngine.setBedsideEnabled(checked)
-                            scope.launch { app.animationStore.setBedsideModeEnabled(checked) }
+                    NothingSettingRow(
+                        title = "Bedside charging",
+                        subtitle = bedsideStatus,
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = bedsideEnabled,
+                                onCheckedChange = { checked ->
+                                    app.flexEngine.setBedsideEnabled(checked)
+                                    scope.launch { app.animationStore.setBedsideModeEnabled(checked) }
+                                }
+                            )
                         }
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -988,65 +699,55 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                 }
             }
 
-            // Radar Sweep (Wi-Fi / BT Scanner)
             item {
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "Radar Sweep",
-                        trailing = if (radarRunning) "$radarDeviceCount SIGNALS" else "A + C",
+                        title = "RADAR",
+                        trailing = if (radarRunning) "$radarDeviceCount FOUND" else "A + C",
                         accentRed = radarRunning
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = radarStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (radarRunning) TextPrimary else TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    StudioActionButton(
-                        label = if (radarRunning) "Stop Radar" else "Start Wi-Fi / BT Radar",
-                        primary = !radarRunning,
-                        danger = radarRunning,
-                        onClick = {
-                            if (radarRunning) {
-                                app.flexEngine.stopRadar(clearHardware = true)
-                            } else {
-                                radarPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.BLUETOOTH_SCAN,
-                                        Manifest.permission.BLUETOOTH_CONNECT,
-                                        Manifest.permission.ACCESS_FINE_LOCATION
-                                    )
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                    Spacer(modifier = Modifier.height(8.dp))
+                    NothingSettingRow(
+                        title = "Wi-Fi & BLE sweep",
+                        subtitle = radarStatus,
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = radarRunning,
+                                accentRed = radarRunning,
+                                onCheckedChange = { on ->
+                                    if (!on) {
+                                        app.flexEngine.stopRadar(clearHardware = true)
+                                    } else {
+                                        radarPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.BLUETOOTH_SCAN,
+                                                Manifest.permission.BLUETOOTH_CONNECT,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                            )
+                                        )
+                                    }
+                                }
+                            )
+                        }
                     )
                 }
             }
 
-            // Rear Shutter Countdown & Cinema Clapboard Sync
             item {
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "Shutter & Clapboard",
+                        title = "CAMERA",
                         trailing = shutterStatus.uppercase(),
                         accentRed = shutterRunning
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(3, 5, 10).forEach { sec ->
-                            StudioChip(
-                                label = "${sec}s",
-                                selected = shutterCountdownSec == sec,
-                                onClick = { app.flexEngine.setShutterCountdownSeconds(sec) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                    NothingSettingRow(
+                        title = "Shutter countdown",
+                        subtitle = "Circular sweep ending in 36-LED flash",
+                        trailingText = "${shutterCountdownSec}s",
+                        showChevron = true,
+                        onClick = { showShutterSheet = true }
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1079,19 +780,27 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                 }
             }
 
-            // Studio Softbox / Ring Fill
             item {
                 val pct = (softboxBrightness * 100f).roundToInt()
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "Studio Softbox",
+                        title = "SOFTBOX",
                         trailing = "$pct%",
                         accentRed = softboxActive
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Flicker-free solid 36-LED ring fill light (10%–100%).",
-                        style = MaterialTheme.typography.bodySmall
+                    Spacer(modifier = Modifier.height(8.dp))
+                    NothingSettingRow(
+                        title = "Ring fill light",
+                        subtitle = "Flicker-free solid 36-LED glow",
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = softboxActive,
+                                onCheckedChange = { on ->
+                                    if (on) app.stopActiveGenerators(clearHardware = false)
+                                    app.flexEngine.toggleSoftbox(on)
+                                }
+                            )
+                        }
                     )
                     StudioSlider(
                         value = softboxBrightness,
@@ -1101,41 +810,31 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                             scope.launch { app.animationStore.setSoftboxBrightness(value) }
                         }
                     )
-                    StudioActionButton(
-                        label = if (softboxActive) "Turn Off Softbox" else "Light Softbox",
-                        primary = !softboxActive,
-                        danger = softboxActive,
-                        onClick = {
-                            if (!softboxActive) app.stopActiveGenerators(clearHardware = false)
-                            app.flexEngine.toggleSoftbox(!softboxActive)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
 
-            // Secret Cipher / Morse quick launch (reuses PlayEngine)
             item {
                 val morseRunning by app.playEngine.morseRunning.collectAsState()
-                FrostedCard(padding = 14.dp) {
-                    SectionHeader(title = "Morse Beacon", trailing = "PLAY → MORSE")
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Type custom text & adjust WPM inside the Play tab, or fire an instant SOS flash.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    StudioActionButton(
-                        label = if (morseRunning) "Stop Morse" else "Transmit Quick SOS",
-                        onClick = {
-                            if (morseRunning) {
-                                app.playEngine.stopMorse(clearHardware = true)
-                            } else {
-                                app.stopActiveGenerators(clearHardware = false)
-                                app.playEngine.startMorse("SOS")
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                FrostedCard {
+                    SectionHeader(title = "BEACON", trailing = if (morseRunning) "TX" else "SOS")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    NothingSettingRow(
+                        title = "Quick SOS Morse",
+                        subtitle = "Custom text available under Play → Extras",
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = morseRunning,
+                                accentRed = morseRunning,
+                                onCheckedChange = { on ->
+                                    if (on) {
+                                        app.stopActiveGenerators(clearHardware = false)
+                                        app.playEngine.startMorse("SOS")
+                                    } else {
+                                        app.playEngine.stopMorse(clearHardware = true)
+                                    }
+                                }
+                            )
+                        }
                     )
                 }
             }
@@ -1143,33 +842,30 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
             // ==================== BRIDGE (JARVISAGENT) ====================
 
             item {
-                FrostedCard(padding = 14.dp) {
+                FrostedCard {
                     SectionHeader(
-                        title = "JarvisAgent Bridge",
-                        trailing = if (thermalActive) "ALERT >41°C" else if (jarvisEnabled) "READY" else "PAUSED",
+                        title = "BRIDGE",
+                        trailing = if (thermalActive) "ALERT" else if (jarvisEnabled) "READY" else "PAUSED",
                         accentRed = thermalActive || lastTtsLevel > 0.02f
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    ToggleRow(
-                        title = "Accept Local Broadcasts",
-                        subtitle = "Allows JarvisAgent intents to drive the 36 LEDs",
-                        checked = jarvisEnabled,
-                        onCheckedChange = { checked ->
-                            scope.launch { app.animationStore.setJarvisBridgeEnabled(checked) }
-                            if (!checked) app.systemFeedbackEngine.clearJarvisOverride()
+                    NothingSettingRow(
+                        title = "JarvisAgent bridge",
+                        subtitle = bridgeStatus + (lastTempC?.let { " · ${"%.1f".format(it)}°C" } ?: ""),
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = jarvisEnabled,
+                                onCheckedChange = { checked ->
+                                    scope.launch { app.animationStore.setJarvisBridgeEnabled(checked) }
+                                    if (!checked) app.systemFeedbackEngine.clearJarvisOverride()
+                                }
+                            )
                         }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Status: $bridgeStatus" + (lastTempC?.let { " · ${"%.1f".format(it)}°C" } ?: ""),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = if (thermalActive) NothingRed else TextSecondary
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         StudioActionButton(
                             label = "TTS 75%",
@@ -1182,10 +878,10 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         StudioActionButton(
                             label = "Test 42.5°C",
@@ -1210,16 +906,19 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                     adb shell am broadcast -a com.glyphstudio.app.action.CLEAR
                 """.trimIndent()
 
-                FrostedCard(padding = 14.dp) {
-                    SectionHeader(title = "Intent Actions", trailing = "ADB TEST")
-                    Spacer(modifier = Modifier.height(8.dp))
+                NothingAccordionCard(
+                    title = "Intent actions",
+                    subtitle = "ADB broadcast commands for testing",
+                    expanded = bridgeIntentsExpanded,
+                    onToggle = { bridgeIntentsExpanded = !bridgeIntentsExpanded }
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceElevated)
-                            .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                            .padding(12.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(VoidBlack)
+                            .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
+                            .padding(14.dp)
                     ) {
                         Text(
                             text = cmdSpec,
@@ -1229,9 +928,8 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                             lineHeight = 15.sp
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
                     StudioActionButton(
-                        label = "Copy Broadcast Commands",
+                        label = "Copy commands",
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("Glyph3A Jarvis Intents", cmdSpec))
@@ -1242,6 +940,343 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                 }
             }
         }
+
+        item { Spacer(modifier = Modifier.height(6.dp)) }
+    }
+
+    // ==================== BOTTOM SHEETS ====================
+
+    if (showRecConfigSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val briPct = (recBrightness * 100f).roundToInt()
+        val watcherActive = watcherConnected || cameraWatcherEnabled
+
+        ModalBottomSheet(
+            onDismissRequest = { showRecConfigSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceObsidian,
+            scrimColor = Color.Black.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = "REC INDICATOR",
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    softWrap = false
+                )
+
+                // Target Pixel Picker (31..35 or Full B)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader(
+                        title = "TARGET PIXEL",
+                        trailing = if (recPixel == RecordingIndicatorDefaults.FULL_B_STRIP) "B1–B5" else "B${recPixel - 30}"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        (31..35).forEach { idx ->
+                            StudioChip(
+                                label = "$idx",
+                                selected = recPixel == idx,
+                                padding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                                onClick = {
+                                    scope.launch { app.animationStore.setRecIndicatorPixel(idx) }
+                                    app.flashIndicatorPixel(idx, recBrightness)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        StudioChip(
+                            label = "Full B",
+                            selected = recPixel == RecordingIndicatorDefaults.FULL_B_STRIP,
+                            padding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                            onClick = {
+                                scope.launch {
+                                    app.animationStore.setRecIndicatorPixel(RecordingIndicatorDefaults.FULL_B_STRIP)
+                                }
+                                app.flashIndicatorPixel(RecordingIndicatorDefaults.FULL_B_STRIP, recBrightness)
+                            },
+                            modifier = Modifier.weight(1.35f)
+                        )
+                    }
+                }
+
+                // Blink Style
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader(title = "BLINK STYLE")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RecordingBlinkStyle.entries.forEach { style ->
+                            StudioChip(
+                                label = style.label,
+                                selected = recStyle == style,
+                                onClick = {
+                                    scope.launch { app.animationStore.setRecIndicatorStyle(style) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // Brightness
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SectionHeader(title = "BRIGHTNESS", trailing = "$briPct%")
+                    StudioSlider(
+                        value = recBrightness,
+                        valueRange = 0.10f..1.0f,
+                        onValueChange = { value ->
+                            scope.launch { app.animationStore.setRecIndicatorBrightness(value) }
+                        }
+                    )
+                }
+
+                // Detection Mode
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader(title = "DETECTION")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        RecordingDetectionMode.entries.forEach { mode ->
+                            StudioChip(
+                                label = mode.label,
+                                selected = recMode == mode,
+                                padding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                                onClick = {
+                                    scope.launch { app.animationStore.setRecIndicatorMode(mode) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = recMode.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+
+                // Stock Camera Watcher
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(VoidBlack)
+                        .border(
+                            1.dp,
+                            if (watcherActive) ConnectedGreen.copy(alpha = 0.55f) else HairlineBorder,
+                            RoundedCornerShape(18.dp)
+                        )
+                        .clickable {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    "Settings → Accessibility → Glyph3A Stock Camera Watcher",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    NothingSettingRow(
+                        title = "Stock Camera Watcher",
+                        subtitle = "Required for Nothing Camera video-only",
+                        trailingText = if (watcherActive) "On" else "Enable",
+                        accentRed = !watcherActive
+                    )
+                }
+
+                StudioActionButton(
+                    label = if (recPreviewRunning) "Testing…" else "Test Blink (3s)",
+                    primary = !recPreviewRunning,
+                    enabled = !recPreviewRunning,
+                    onClick = {
+                        app.testIndicatorBlink(
+                            pixel = recPixel,
+                            style = recStyle,
+                            brightness = recBrightness
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    if (showTimerSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showTimerSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceObsidian,
+            scrimColor = Color.Black.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = "FOCUS TIMER",
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioChip(
+                        label = "15s",
+                        selected = timerDurationSec == 15,
+                        onClick = { app.utilityEngine.setTimerCustomSeconds(15) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    listOf(5, 15, 25, 45).forEach { mins ->
+                        StudioChip(
+                            label = "${mins}m",
+                            selected = timerDurationSec == mins * 60,
+                            onClick = { app.utilityEngine.setTimerPresetMinutes(mins) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                NothingSettingRow(
+                    title = "Flip-to-Glyph trigger",
+                    subtitle = "Auto-starts countdown face-down",
+                    trailingContent = {
+                        NothingPillSwitch(
+                            checked = flipToGlyphEnabled,
+                            onCheckedChange = { checked ->
+                                app.utilityEngine.setFlipToGlyphEnabled(checked)
+                                scope.launch { app.animationStore.setFlipFocusEnabled(checked) }
+                            }
+                        )
+                    }
+                )
+                StudioActionButton(
+                    label = "Reset timer",
+                    danger = true,
+                    onClick = {
+                        app.utilityEngine.stopTimer(clearHardware = true)
+                        showTimerSheet = false
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    if (showTileModeSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showTileModeSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceObsidian,
+            scrimColor = Color.Black.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "TILE MODE",
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                QuickTileMode.entries.forEach { mode ->
+                    StudioChip(
+                        label = if (mode == QuickTileMode.GLYPH_TOYS) "Cycle Glyph Toy" else mode.label,
+                        selected = mode == quickTileMode,
+                        accentColor = NothingRed,
+                        selectedTextColor = GlyphWhite,
+                        onClick = {
+                            scope.launch {
+                                app.animationStore.setQuickTileMode(mode)
+                                GlyphQuickTileService.requestUpdate(context)
+                            }
+                            showTileModeSheet = false
+                            Toast.makeText(context, "Glyph3A mode: ${mode.label}", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+
+    if (showShutterSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showShutterSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceObsidian,
+            scrimColor = Color.Black.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "SHUTTER DELAY",
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(3, 5, 10).forEach { sec ->
+                        StudioChip(
+                            label = "${sec}s",
+                            selected = shutterCountdownSec == sec,
+                            onClick = {
+                                app.flexEngine.setShutterCountdownSeconds(sec)
+                                showShutterSheet = false
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showConnectionSheet) {
+        ConnectionInfoSheet(
+            connectionState = connectionState,
+            lastError = lastError,
+            onReconnect = { app.glyphController.reconnect() },
+            onDismiss = { showConnectionSheet = false }
+        )
     }
 
     if (showAddVipDialog) {
@@ -1251,13 +1286,14 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
         }
         AlertDialog(
             onDismissRequest = { showAddVipDialog = false },
-            containerColor = SurfaceElevated,
+            containerColor = SurfaceObsidian,
+            shape = RoundedCornerShape(26.dp),
             title = {
                 Text(
-                    text = "Add VIP Rule",
-                    fontFamily = FontFamily.SansSerif,
+                    text = "Add VIP rule",
+                    fontFamily = SansFamily,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     color = TextPrimary
                 )
             },
@@ -1270,7 +1306,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Sequence to play:", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Text("Pattern", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         targets.take(5).forEachIndexed { idx, (_, name, isSeq) ->
                             StudioChip(
@@ -1303,12 +1339,12 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                         Toast.makeText(context, "Enter a keyword and pick a sequence", Toast.LENGTH_SHORT).show()
                     }
                 }) {
-                    Text("Save", color = GlyphWhite)
+                    Text("Save", color = GlyphWhite, maxLines = 1, softWrap = false)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddVipDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = TextSecondary, maxLines = 1, softWrap = false)
                 }
             }
         )
@@ -1316,7 +1352,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
 
     if (showResetDialog) {
         ResetConfirmDialog(
-            tabName = "Utilities",
+            tabName = "Tools",
             summary = "Stops Recording Indicator & active gauges, resets Focus Timer to 25:00, clears VIP rules & system toggles, turns off Bedside/Softbox, and reverts Glyph3A tile mode to Visualizer.",
             onConfirm = {
                 app.setQuickTileActiveMode(null)
@@ -1332,7 +1368,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                     GlyphQuickTileService.requestUpdate(context)
                 }
                 showResetDialog = false
-                Toast.makeText(context, "Utilities reset to original settings", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Tools reset to original settings", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showResetDialog = false }
         )
@@ -1340,64 +1376,38 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
 }
 
 @Composable
-private fun ToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+private fun DiagLine(
+    label: String,
+    value: String,
+    active: Boolean,
+    red: Boolean = false
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = title,
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-                color = TextPrimary
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = VoidBlack,
-                checkedTrackColor = GlyphWhite,
-                uncheckedThumbColor = TextMuted,
-                uncheckedTrackColor = SurfaceElevated,
-                uncheckedBorderColor = HairlineBorder
-            )
-        )
-    }
-}
-
-@Composable
-private fun WidgetPreviewPill(
-    label: String,
-    modifier: Modifier = Modifier,
-    danger: Boolean = false
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (danger) Color(0xFF2B0A0C) else SurfaceElevated)
-            .padding(vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
         Text(
             text = label,
             fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 9.sp,
-            color = if (danger) NothingRed else GlyphWhite
+            fontSize = 10.sp,
+            color = TextSecondary,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = value,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = when {
+                active && red -> NothingRed
+                active -> TextPrimary
+                else -> TextSecondary
+            },
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 12.dp)
         )
     }
 }

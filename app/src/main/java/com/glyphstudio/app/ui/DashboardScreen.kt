@@ -1,9 +1,12 @@
 package com.glyphstudio.app.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,9 +27,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.FlashlightOn
-import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,36 +48,45 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glyphstudio.app.GlyphStudioApp
 import com.glyphstudio.app.data.AnimationStore
 import com.glyphstudio.app.glyph.GlyphConnectionState
 import com.glyphstudio.app.glyph.GlyphMapping
-import com.glyphstudio.app.ui.components.ConnectionStatusPill
+import com.glyphstudio.app.service.RecordingIndicatorService
+import com.glyphstudio.app.ui.components.ADB_DEBUG_COMMAND
+import com.glyphstudio.app.ui.components.ConnectionInfoSheet
 import com.glyphstudio.app.ui.components.FrostedCard
 import com.glyphstudio.app.ui.components.GlyphRingCanvas
+import com.glyphstudio.app.ui.components.NothingAccordionCard
+import com.glyphstudio.app.ui.components.NothingHeroCard
+import com.glyphstudio.app.ui.components.NothingQuickTile
+import com.glyphstudio.app.ui.components.NothingSettingRow
+import com.glyphstudio.app.ui.components.NothingTopBar
 import com.glyphstudio.app.ui.components.ResetConfirmDialog
-import com.glyphstudio.app.ui.components.ResetSettingsButton
 import com.glyphstudio.app.ui.components.SectionHeader
+import com.glyphstudio.app.ui.components.StudioActionButton
 import com.glyphstudio.app.ui.components.StudioSlider
-import com.glyphstudio.app.ui.theme.GlyphWhite
 import com.glyphstudio.app.ui.theme.HairlineBorder
-import com.glyphstudio.app.ui.theme.HairlineSubtle
+import com.glyphstudio.app.ui.theme.NDotFamily
 import com.glyphstudio.app.ui.theme.NothingRed
+import com.glyphstudio.app.ui.theme.SansFamily
 import com.glyphstudio.app.ui.theme.SurfaceElevated
-import com.glyphstudio.app.ui.theme.TextMuted
 import com.glyphstudio.app.ui.theme.TextPrimary
 import com.glyphstudio.app.ui.theme.TextSecondary
 import com.glyphstudio.app.ui.theme.VoidBlack
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val ADB_DEBUG_COMMAND =
-    "adb shell settings put global nt_glyph_interface_debug_enable 1"
-
 @Composable
-fun DashboardScreen(app: GlyphStudioApp) {
+fun DashboardScreen(
+    app: GlyphStudioApp,
+    onOpenToys: () -> Unit = {},
+    onOpenVisualizer: () -> Unit = {},
+    onOpenTools: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -86,50 +100,58 @@ fun DashboardScreen(app: GlyphStudioApp) {
     val activeAnimId by app.playbackEngine.activeAnimationId.collectAsState()
     val isPlaying by app.playbackEngine.isPlaying.collectAsState()
 
+    val recEnabled by app.animationStore.recIndicatorEnabledFlow.collectAsState(initial = false)
+    val recRunning by RecordingIndicatorService.isServiceRunning.collectAsState()
+    val recBlinking by RecordingIndicatorService.isBlinking.collectAsState()
+    val vizRunning by app.audioVisualizerEngine.isRunning.collectAsState()
+    val activeToy by app.glyphToysEngine.activeToy.collectAsState()
+
     var showResetDialog by remember { mutableStateOf(false) }
+    var showConnectionSheet by remember { mutableStateOf(false) }
+    var diagnosticsExpanded by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            scope.launch { app.animationStore.setRecIndicatorEnabled(true) }
+            val started = RecordingIndicatorService.start(context)
+            Toast.makeText(
+                context,
+                if (started) "Rec light armed" else "Could not start service",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            scope.launch { app.animationStore.setRecIndicatorEnabled(false) }
+            Toast.makeText(context, "Notification permission required", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Minimal Header
+        // Minimal Left-Aligned N-Dot Top Bar + Single Status Dot
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "GlyphStudio",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ConnectionStatusPill(state = connectionState)
-                    ResetSettingsButton(compact = true, onClick = { showResetDialog = true })
-                }
-            }
+            NothingTopBar(
+                title = "GLYPH 3A",
+                connectionState = connectionState,
+                isRecordingActive = recBlinking,
+                onStatusDotClick = { showConnectionSheet = true },
+                onResetClick = { showResetDialog = true }
+            )
         }
 
-        // Open-space hero Phone (3a) Glyph mirror (no enclosing box!)
+        // Spacious Hero Preview Card — Nothing Phone (3a) curved A/B/C LED tubes
         item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            NothingHeroCard {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 26.dp),
+                        .padding(horizontal = 26.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     GlyphRingCanvas(
@@ -145,7 +167,7 @@ fun DashboardScreen(app: GlyphStudioApp) {
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -153,60 +175,103 @@ fun DashboardScreen(app: GlyphStudioApp) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ZoneStat("C", liveFrame.slice(GlyphMapping.C_RANGE).count { it > 0.02f }, 20)
-                    Text("   ·   ", color = HairlineBorder, fontSize = 12.sp)
+                    Text(
+                        text = "   ·   ",
+                        fontFamily = NDotFamily,
+                        fontSize = 11.sp,
+                        color = HairlineBorder
+                    )
                     ZoneStat("A", liveFrame.slice(GlyphMapping.A_RANGE).count { it > 0.02f }, 11)
-                    Text("   ·   ", color = HairlineBorder, fontSize = 12.sp)
+                    Text(
+                        text = "   ·   ",
+                        fontFamily = NDotFamily,
+                        fontSize = 11.sp,
+                        color = HairlineBorder
+                    )
                     ZoneStat("B", liveFrame.slice(GlyphMapping.B_RANGE).count { it > 0.02f }, 5)
                 }
             }
         }
 
-        // Quiet diagnostic note + Reconnect action when service is disconnected or needs ADB debug enabled
-        if (connectionState is GlyphConnectionState.Simulator) {
-            val sim = connectionState as GlyphConnectionState.Simulator
-            item {
+        // 2×2 Nothing OS Quick Toggle Grid
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = lastError ?: sim.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 10.dp)
+                    NothingQuickTile(
+                        title = "Torch",
+                        valueLabel = if (torchOn) "On" else "Off",
+                        icon = Icons.Outlined.FlashlightOn,
+                        active = torchOn,
+                        onClick = {
+                            val next = !torchOn
+                            app.stopActiveGenerators(clearHardware = false)
+                            app.glyphController.setTorch(next)
+                        },
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "Reconnect",
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        color = GlyphWhite,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(SurfaceElevated)
-                            .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp))
-                            .clickable {
-                                app.glyphController.reconnect()
-                                Toast.makeText(context, "Reconnecting Glyph service…", Toast.LENGTH_SHORT).show()
+                    NothingQuickTile(
+                        title = "Rec Light",
+                        valueLabel = when {
+                            recBlinking -> "Live"
+                            recEnabled || recRunning -> "Armed"
+                            else -> "Off"
+                        },
+                        icon = Icons.Outlined.FiberManualRecord,
+                        active = recEnabled || recRunning,
+                        liveRedDot = recBlinking,
+                        onClick = {
+                            val next = !(recEnabled || recRunning)
+                            if (next) {
+                                if (RecordingIndicatorService.hasNotificationPermission(context)) {
+                                    scope.launch { app.animationStore.setRecIndicatorEnabled(true) }
+                                    RecordingIndicatorService.start(context)
+                                } else {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            } else {
+                                scope.launch { app.animationStore.setRecIndicatorEnabled(false) }
+                                RecordingIndicatorService.stop(context)
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    NothingQuickTile(
+                        title = "Toys",
+                        valueLabel = activeToy?.shortLabel ?: "Deck",
+                        icon = Icons.Outlined.AutoAwesome,
+                        active = activeToy != null,
+                        onClick = onOpenToys,
+                        modifier = Modifier.weight(1f)
+                    )
+                    NothingQuickTile(
+                        title = "Visualizer",
+                        valueLabel = if (vizRunning) "Live" else "Audio",
+                        icon = Icons.Outlined.GraphicEq,
+                        active = vizRunning,
+                        liveRedDot = vizRunning,
+                        onClick = onOpenVisualizer,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // Master Controls
+        // Single-Column Hardware Card (Brightness + All Off)
         item {
             FrostedCard {
                 SectionHeader(
-                    title = "Brightness",
+                    title = "Hardware",
                     trailing = "${(masterBrightness * 100).roundToInt()}%"
                 )
+                Spacer(modifier = Modifier.height(6.dp))
                 StudioSlider(
                     value = masterBrightness,
                     valueRange = 0.05f..1f,
@@ -215,165 +280,158 @@ fun DashboardScreen(app: GlyphStudioApp) {
                         scope.launch { app.animationStore.setMasterBrightness(masterBrightness) }
                     }
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (torchOn) GlyphWhite else SurfaceElevated)
-                            .border(
-                                1.dp,
-                                if (torchOn) GlyphWhite else HairlineBorder,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable {
-                                val next = !torchOn
-                                app.stopActiveGenerators(clearHardware = false)
-                                app.glyphController.setTorch(next)
-                            }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.FlashlightOn,
-                                contentDescription = null,
-                                tint = if (torchOn) VoidBlack else TextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (torchOn) "Torch on" else "Torch",
-                                fontFamily = FontFamily.SansSerif,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 13.sp,
-                                color = if (torchOn) VoidBlack else TextPrimary
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceElevated)
-                            .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                            .clickable { app.stopActiveGenerators(clearHardware = true) }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.PowerSettingsNew,
-                                contentDescription = null,
-                                tint = TextSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "All off",
-                                fontFamily = FontFamily.SansSerif,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 13.sp,
-                                color = TextPrimary
-                            )
-                        }
-                    }
-                }
+                Spacer(modifier = Modifier.height(6.dp))
+                NothingSettingRow(
+                    title = "Turn off all LEDs",
+                    subtitle = "Stops active patterns and Torch",
+                    trailingText = "Off",
+                    showChevron = true,
+                    onClick = { app.stopActiveGenerators(clearHardware = true) }
+                )
             }
         }
 
         // Quick Presets Strip
-        item {
-            FrostedCard {
-                SectionHeader(title = "Presets", accentRed = isPlaying)
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(animations, key = { it.id }) { preset ->
-                        val active = isPlaying && activeAnimId == preset.id
-                        Column(
-                            modifier = Modifier
-                                .width(88.dp)
-                                .clickable {
-                                    if (active) {
-                                        app.playbackEngine.stop(clearHardware = true)
-                                    } else {
-                                        app.stopActiveGenerators(clearHardware = false)
-                                        app.playbackEngine.play(preset)
-                                        scope.launch { app.animationStore.setLastPresetId(preset.id) }
-                                    }
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
+        if (animations.isNotEmpty()) {
+            item {
+                FrostedCard {
+                    SectionHeader(title = "Presets", accentRed = isPlaying)
+                    Spacer(modifier = Modifier.height(14.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(animations, key = { it.id }) { preset ->
+                            val active = isPlaying && activeAnimId == preset.id
+                            Column(
                                 modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(VoidBlack)
-                                    .border(
-                                        1.dp,
-                                        if (active) NothingRed else HairlineSubtle,
-                                        RoundedCornerShape(14.dp)
-                                    )
-                                    .padding(8.dp),
-                                contentAlignment = Alignment.Center
+                                    .width(82.dp)
+                                    .clickable {
+                                        if (active) {
+                                            app.playbackEngine.stop(clearHardware = true)
+                                        } else {
+                                            app.stopActiveGenerators(clearHardware = false)
+                                            app.playbackEngine.play(preset)
+                                            scope.launch { app.animationStore.setLastPresetId(preset.id) }
+                                        }
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                GlyphRingCanvas(
-                                    frame = preset.frames.firstOrNull()?.toFloatArray()
-                                        ?: FloatArray(GlyphMapping.CHANNEL_COUNT),
-                                    showCameraModule = true
+                                Box(
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(VoidBlack)
+                                        .border(
+                                            1.dp,
+                                            if (active) NothingRed else HairlineBorder,
+                                            RoundedCornerShape(20.dp)
+                                        )
+                                        .padding(10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    GlyphRingCanvas(
+                                        frame = preset.frames.firstOrNull()?.toFloatArray()
+                                            ?: FloatArray(GlyphMapping.CHANNEL_COUNT),
+                                        showCameraModule = true
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = preset.name,
+                                    fontFamily = SansFamily,
+                                    fontSize = 11.5.sp,
+                                    color = if (active) TextPrimary else TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = preset.name,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 11.sp,
-                                color = if (active) TextPrimary else TextSecondary,
-                                maxLines = 1
-                            )
                         }
                     }
                 }
             }
         }
 
-        // Minimal ADB Debug Row
+        // Diagnostics hidden by default inside a sleek collapsed accordion
         item {
-            FrostedCard {
-                SectionHeader(title = "Debug mode", trailing = "48h")
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
+            NothingAccordionCard(
+                title = "Diagnostics",
+                subtitle = when (connectionState) {
+                    GlyphConnectionState.Connected -> "Phone (3a) connected · tap to inspect"
+                    GlyphConnectionState.Connecting -> "Connecting to Glyph service…"
+                    is GlyphConnectionState.Simulator -> "Simulator / ADB debug info"
+                },
+                expanded = diagnosticsExpanded,
+                onToggle = { diagnosticsExpanded = !diagnosticsExpanded }
+            ) {
+                Text(
+                    text = lastError ?: when (connectionState) {
+                        GlyphConnectionState.Connected -> "Hardware session active (DEVICE_24111)."
+                        GlyphConnectionState.Connecting -> "Waiting for Nothing Glyph service binder…"
+                        is GlyphConnectionState.Simulator -> (connectionState as GlyphConnectionState.Simulator).reason
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(SurfaceElevated)
-                        .border(1.dp, HairlineSubtle, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(VoidBlack)
+                        .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
                         .clickable { copyToClipboard(context, ADB_DEBUG_COMMAND) }
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Text(
-                        text = ADB_DEBUG_COMMAND,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.5.sp,
-                        color = TextSecondary,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = ADB_DEBUG_COMMAND,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp,
+                            color = TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = "Copy command",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StudioActionButton(
+                        label = "Reconnect",
+                        primary = connectionState !is GlyphConnectionState.Connected,
+                        onClick = {
+                            app.glyphController.reconnect()
+                            Toast.makeText(context, "Reconnecting Glyph service…", Toast.LENGTH_SHORT).show()
+                        },
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "Copy command",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(16.dp)
+                    StudioActionButton(
+                        label = "Open Tools",
+                        onClick = onOpenTools,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
+
+        item { Spacer(modifier = Modifier.height(6.dp)) }
+    }
+
+    if (showConnectionSheet) {
+        ConnectionInfoSheet(
+            connectionState = connectionState,
+            lastError = lastError,
+            onReconnect = { app.glyphController.reconnect() },
+            onDismiss = { showConnectionSheet = false }
+        )
     }
 
     if (showResetDialog) {
@@ -399,16 +457,21 @@ private fun ZoneStat(zone: String, lit: Int, total: Int) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = zone,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            color = TextMuted
+            fontFamily = NDotFamily,
+            fontSize = 10.5.sp,
+            color = TextSecondary,
+            maxLines = 1,
+            softWrap = false
         )
-        Spacer(modifier = Modifier.width(5.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = "$lit/$total",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            color = TextPrimary
+            fontFamily = NDotFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            color = TextPrimary,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
