@@ -1,7 +1,8 @@
 # GlyphStudio Prebuilt APKs
 
 Direct downloads (`minSdk 34`, `targetSdk 35`, R8-minified, debug-signed with the same keystore so upgrades install in place):
-- **Latest:** `GlyphStudio-v1.6.7.apk` (4.0 MB — `Video Only` mode blinks Strip B `31..35` strictly while recording video: requires `micActive` for third-party cameras, and active timer/stop/pause node (300ms throttled, ignoring idle `00:00`) or `micActive` fallback for `com.nothing.camera`, with live `stockRec` + `matchedText` diagnostics)
+- **Latest:** `GlyphStudio-v1.6.8.apk` (4.0 MB — Standard Nothing Phone (3a) horizontal triple-lens pill camera bar layout (no 3a Pro circular periscope visor); fixed GlyphController session/binding lifecycle, atomic `setFrameColors` toggles, Torch/brightness session recovery, and added **Reconnect** button on Home)
+- Previous: `GlyphStudio-v1.6.7.apk` (4.0 MB — `Video Only` mode blinks Strip B `31..35` strictly while recording video: requires `micActive` for third-party cameras, and active timer/stop/pause node (300ms throttled, ignoring idle `00:00`) or `micActive` fallback for `com.nothing.camera`, with live `stockRec` + `matchedText` diagnostics)
 - Previous: `GlyphStudio-v1.6.6.apk` (4.0 MB — Lightweight `CameraWatcherAccessibilityService` fallback for `com.nothing.camera`)
 - Previous: `GlyphStudio-v1.6.5.apk` (4.0 MB — Removed strict rear-camera drop filter, added live `lastCameraEvent` + `activeCamIds` + `micActive` log, continuous `UsageStatsManager` fallback)
 - Previous: `GlyphStudio-v1.6.4.apk` (4.0 MB — Track all rear logical & physical sub-cameras and Nothing Camera detection)
