@@ -61,6 +61,18 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         _isServiceConnected.value = true
         Log.i(TAG, "CameraWatcherAccessibilityService connected")
+        // Seed initial state in case Nothing Camera is already open when the watcher connects.
+        runCatching {
+            val pkg = rootInActiveWindow?.packageName?.toString()?.trim()
+            if (!pkg.isNullOrEmpty() && !isTransientOverlayPackage(pkg)) {
+                _foregroundPackage.value = pkg
+                if (isStockCameraPackage(pkg)) {
+                    _isStockCameraOpen.value = true
+                    startHeartbeat()
+                    scheduleThrottledInspection()
+                }
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -101,10 +113,19 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
     }
 
     private fun handleWindowContentChanged(event: AccessibilityEvent) {
-        // Strictly ignore content events from every app other than com.nothing.camera.
-        if (!_isStockCameraOpen.value) return
         val pkg = event.packageName?.toString()?.trim() ?: return
         if (!isStockCameraPackage(pkg)) return
+        // Auto-recover if TYPE_WINDOW_STATE_CHANGED was skipped (e.g. unlocking straight into Camera or from Recents).
+        if (!_isStockCameraOpen.value) {
+            val activePkg = runCatching { rootInActiveWindow?.packageName?.toString()?.trim() }.getOrNull()
+            if (activePkg == null || isStockCameraPackage(activePkg)) {
+                _foregroundPackage.value = pkg
+                _isStockCameraOpen.value = true
+                startHeartbeat()
+            } else {
+                return
+            }
+        }
         scheduleThrottledInspection()
     }
 

@@ -400,25 +400,54 @@ fun DashboardScreen(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StudioActionButton(
-                        label = "Reconnect",
-                        primary = connectionState !is GlyphConnectionState.Connected,
-                        onClick = {
-                            app.glyphController.reconnect()
-                            Toast.makeText(context, "Reconnecting Glyph service…", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    StudioActionButton(
-                        label = "Open Tools",
-                        onClick = onOpenTools,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                    val ageMs = app.glyphController.lastPushAgeMs
+                    val ageLabel = when {
+                        ageMs < 0L -> "none yet"
+                        ageMs < 1_000L -> "${ageMs}ms ago"
+                        else -> "${ageMs / 1_000L}s ago"
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Service: ${if (app.glyphController.isServiceConnected) "Bound" else "Idle"}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = "Session: ${if (app.glyphController.isSessionOpen) "Open" else "Closed"}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = if (app.glyphController.isSessionOpen) TextPrimary else TextSecondary
+                        )
+                        Text(
+                            text = "Push: $ageLabel",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StudioActionButton(
+                            label = "Reconnect",
+                            primary = connectionState !is GlyphConnectionState.Connected,
+                            onClick = {
+                                app.glyphController.reconnect()
+                                Toast.makeText(context, "Reconnecting Glyph service…", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioActionButton(
+                            label = "Open Tools",
+                            onClick = onOpenTools,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
             }
         }
 

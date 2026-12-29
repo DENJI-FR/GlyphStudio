@@ -213,18 +213,33 @@ class RecordingIndicatorService : Service() {
         startPriorityWatcher()
     }
 
+    @Volatile
+    private var explicitStopRequested = false
+    @Volatile
+    private var hasConfirmedEnabledFromStore = false
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            explicitStopRequested = true
             currentEnabled = false
             _isEnabled.value = false
+            lastStockVideoDetectedMs = 0L
             stopBlinking(clearHardware = true)
             stopSelf()
             return START_NOT_STICKY
         }
+        explicitStopRequested = false
         currentEnabled = true
         _isEnabled.value = true
         startForegroundSafe(statusSubtitle = currentNotificationSubtitle())
         app.glyphController.ensureSessionOpen()
+        app.glyphController.refreshSessionIfStale()
+        if (!cameraCallbackRegistered || !audioCallbackRegistered) {
+            registerDetectionCallbacks()
+        }
+        if (prefsJob?.isActive != true) observeSettings()
+        if (stockCamJob?.isActive != true) observeStockCameraWatcher()
+        if (monitorJob?.isActive != true) startPriorityWatcher()
         evaluateState()
         return START_STICKY
     }
@@ -241,6 +256,7 @@ class RecordingIndicatorService : Service() {
         _isServiceRunning.value = false
         _isEnabled.value = false
         currentEnabled = false
+        lastStockVideoDetectedMs = 0L
         _isRearCameraOpen.value = false
         _isMicActive.value = false
         _isNothingCameraActive.value = false
@@ -258,6 +274,7 @@ class RecordingIndicatorService : Service() {
 
     private fun observeSettings() {
         prefsJob?.cancel()
+        hasConfirmedEnabledFromStore = false
         prefsJob = serviceScope.launch {
             val store = app.animationStore
             combine(
@@ -272,14 +289,20 @@ class RecordingIndicatorService : Service() {
                 val styleOrPixelChanged = cfg.pixel != currentPixel ||
                     cfg.style != currentStyle ||
                     cfg.brightness != currentBrightness
-                currentEnabled = cfg.enabled
                 currentPixel = cfg.pixel
                 currentStyle = cfg.style
                 currentBrightness = cfg.brightness
                 currentMode = cfg.mode
-                _isEnabled.value = cfg.enabled
 
-                if (!cfg.enabled) {
+                if (cfg.enabled) {
+                    hasConfirmedEnabledFromStore = true
+                    currentEnabled = true
+                    _isEnabled.value = true
+                } else if (explicitStopRequested || hasConfirmedEnabledFromStore) {
+                    // Only tear down on false after we have either seen true in DataStore
+                    // or received an explicit stop action (avoids stale startup race killing the service).
+                    currentEnabled = false
+                    _isEnabled.value = false
                     stopBlinking(clearHardware = true)
                     stopSelf()
                     return@collectLatest
@@ -503,8 +526,9 @@ class RecordingIndicatorService : Service() {
 
         blinkJob = serviceScope.launch {
             try {
-                // Ensure the Nothing Glyph session is registered & open on this Service's scope.
+                // Ensure the Nothing Glyph session is registered, fresh & open on this Service's scope.
                 app.glyphController.ensureSessionOpen()
+                app.glyphController.refreshSessionIfStale(staleAfterMs = 15_000L)
 
                 val pixel = currentPixel
                 val style = currentStyle

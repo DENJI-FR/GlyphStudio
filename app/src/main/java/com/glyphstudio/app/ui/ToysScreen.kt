@@ -196,7 +196,7 @@ fun ToysScreen(app: GlyphStudioApp) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "0${page + 1} / 0${toys.size}",
+                            text = "%02d / %02d".format(page + 1, toys.size),
                             style = MaterialTheme.typography.labelMedium,
                             color = TextMuted,
                             maxLines = 1,
@@ -308,11 +308,35 @@ fun ToysScreen(app: GlyphStudioApp) {
                             }
                         }
 
+                        if (isThisActive && toy == GlyphToyType.STOPWATCH) {
+                            val swRunning by engine.stopwatchRunning.collectAsState()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StudioActionButton(
+                                    label = if (swRunning) "Pause" else "Start",
+                                    primary = !swRunning,
+                                    onClick = { engine.triggerAction() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StudioActionButton(
+                                    label = "Reset",
+                                    danger = true,
+                                    onClick = { engine.resetStopwatch() },
+                                    modifier = Modifier.weight(0.75f)
+                                )
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (isThisActive && toy.actionLabel != null && toy != GlyphToyType.AIR_DRUM) {
+                            if (isThisActive && toy.actionLabel != null &&
+                                toy != GlyphToyType.AIR_DRUM &&
+                                toy != GlyphToyType.STOPWATCH
+                            ) {
                                 StudioActionButton(
                                     label = toy.actionLabel,
                                     primary = true,

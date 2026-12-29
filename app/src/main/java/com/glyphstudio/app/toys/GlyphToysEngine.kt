@@ -49,11 +49,14 @@ class GlyphToysEngine(
     private val appContext = context.applicationContext
     private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val accelerometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val rotationVectorSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    private val magnetometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
     private val vibrator = runCatching {
         (appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
     }.getOrNull()
 
     private var sensorRegistered = false
+    private var compassRegistered = false
     private var batteryReceiverRegistered = false
     private var activeJob: Job? = null
     private var actionJob: Job? = null
@@ -84,7 +87,25 @@ class GlyphToysEngine(
     private val _tugWinner = MutableStateFlow<Int?>(null)
     val tugWinner: StateFlow<Int?> = _tugWinner.asStateFlow()
 
-    // Pet charging state
+    // Stopwatch state
+    private val _stopwatchRunning = MutableStateFlow(false)
+    val stopwatchRunning: StateFlow<Boolean> = _stopwatchRunning.asStateFlow()
+    private var stopwatchAccumulatedMs = 0L
+    private var stopwatchStartedAtMs = 0L
+
+    // Compass state
+    @Volatile
+    private var compassHeadingDeg = 0f
+    private var smoothedCompassDeg = 0f
+    private var wasFacingNorth = false
+    private val magValues = FloatArray(3)
+    private val accelValuesForCompass = FloatArray(3)
+    private var hasMagSample = false
+    private var hasAccelSampleForCompass = false
+    private val rotMatrix = FloatArray(9)
+    private val orientationAngles = FloatArray(3)
+
+    // Pet / Battery charging state
     private var petCharging = false
     private var petDizzyUntilMs = 0L
 
@@ -111,7 +132,10 @@ class GlyphToysEngine(
     val hasAccelerometer: Boolean
         get() = accelerometer != null
 
-    // Ordered clockwise A + C ring indices for Spin the Bottle (31 segments)
+    val hasCompassSensor: Boolean
+        get() = rotationVectorSensor != null || (accelerometer != null && magnetometer != null)
+
+    // Ordered clockwise A + C ring indices for Spin the Bottle, Compass & Stopwatch (31 segments)
     private val spinRing = IntArray(GlyphMapping.C_RANGE.count() + GlyphMapping.A_RANGE.count()) { i ->
         if (i < GlyphMapping.C_RANGE.count()) GlyphMapping.C_RANGE.first + i
         else GlyphMapping.A_RANGE.first + (i - GlyphMapping.C_RANGE.count())
@@ -132,7 +156,7 @@ class GlyphToysEngine(
         wasLevelLocked = false
         _isLevelLocked.value = false
 
-        if (toy.usesSensor) {
+        if (toy.usesSensor && toy != GlyphToyType.COMPASS) {
             registerAccelerometer()
         }
 
@@ -195,11 +219,46 @@ class GlyphToysEngine(
                 _statusText.value = if (hasAccelerometer) "Flick Z=Kick · X=Snare · Y=Hat" else "Tap pads below"
                 startAirDrumLoop()
             }
+
+            GlyphToyType.GLYPH_CLOCK -> {
+                startClockLoop()
+            }
+
+            GlyphToyType.RPS_GAME -> {
+                _headlineValue.value = "RPS"
+                _statusText.value = "Shake or tap Play"
+                glyphController.setChannels(previewFrame(toy))
+            }
+
+            GlyphToyType.COMPASS -> {
+                wasFacingNorth = false
+                hasMagSample = false
+                hasAccelSampleForCompass = false
+                registerCompassSensors()
+                _headlineValue.value = "0° N"
+                _statusText.value = if (hasCompassSensor) "Rotate to align North" else "No compass sensor"
+                startCompassLoop()
+            }
+
+            GlyphToyType.STOPWATCH -> {
+                stopwatchAccumulatedMs = 0L
+                stopwatchStartedAtMs = 0L
+                _stopwatchRunning.value = false
+                _headlineValue.value = "00:00.0"
+                _statusText.value = "Tap Start / Pause"
+                startStopwatchLoop()
+            }
+
+            GlyphToyType.BATTERY_ORB -> {
+                registerChargingReceiver()
+                petCharging = readIsChargingNow()
+                startBatteryOrbLoop()
+            }
         }
     }
 
     /**
-     * Triggers the toy's primary manual action (Shake / Spin / Roll / Rematch / Refresh / Test / Kick).
+     * Triggers the toy's primary manual action (Shake / Spin / Roll / Rematch / Refresh / Test / Kick / Play / Start-Pause).
      */
     fun triggerAction() {
         when (_activeToy.value) {
@@ -211,7 +270,36 @@ class GlyphToysEngine(
             GlyphToyType.GLYPH_PET -> triggerPetDizzy()
             GlyphToyType.LIE_DETECTOR -> triggerLieDetector()
             GlyphToyType.AIR_DRUM -> triggerDrumHit(DrumPad.KICK)
-            GlyphToyType.SPIRIT_LEVEL, null -> Unit
+            GlyphToyType.GLYPH_CLOCK -> renderClockNow()
+            GlyphToyType.RPS_GAME -> triggerRps()
+            GlyphToyType.STOPWATCH -> toggleStopwatch()
+            GlyphToyType.BATTERY_ORB -> renderBatteryOrbNow(0)
+            GlyphToyType.SPIRIT_LEVEL, GlyphToyType.COMPASS, null -> Unit
+        }
+    }
+
+    fun resetStopwatch() {
+        if (_activeToy.value != GlyphToyType.STOPWATCH) return
+        _stopwatchRunning.value = false
+        stopwatchAccumulatedMs = 0L
+        stopwatchStartedAtMs = 0L
+        _headlineValue.value = "00:00.0"
+        _statusText.value = "Reset · tap Start"
+        hapticClick()
+        glyphController.setChannels(FloatArray(GlyphMapping.CHANNEL_COUNT))
+    }
+
+    private fun toggleStopwatch() {
+        if (_stopwatchRunning.value) {
+            stopwatchAccumulatedMs += (System.currentTimeMillis() - stopwatchStartedAtMs).coerceAtLeast(0L)
+            _stopwatchRunning.value = false
+            _statusText.value = "Paused · tap to resume"
+            hapticClick()
+        } else {
+            stopwatchStartedAtMs = System.currentTimeMillis()
+            _stopwatchRunning.value = true
+            _statusText.value = "Running · minutes on B"
+            hapticHeavy()
         }
     }
 
@@ -283,7 +371,7 @@ class GlyphToysEngine(
     }
 
     /**
-     * Immediately cancels all toy loops, unregisters accelerometer & battery receivers,
+     * Immediately cancels all toy loops, unregisters accelerometer, compass & battery receivers,
      * and optionally turns off all Glyph LEDs.
      */
     fun stop(clearHardware: Boolean = true) {
@@ -292,11 +380,14 @@ class GlyphToysEngine(
         actionJob?.cancel()
         actionJob = null
         unregisterAccelerometer()
+        unregisterCompassSensors()
         unregisterChargingReceiver()
         _activeToy.value = null
         _isBusy.value = false
         _isLevelLocked.value = false
+        _stopwatchRunning.value = false
         wasLevelLocked = false
+        wasFacingNorth = false
         lieRiggedOutcome = null
         if (clearHardware) {
             glyphController.turnOff(force = false)
@@ -360,6 +451,36 @@ class GlyphToysEngine(
                 for (i in GlyphMapping.A_RANGE) out[i] = 0.42f
                 for (i in GlyphMapping.B_RANGE) out[i] = 0.6f
             }
+
+            GlyphToyType.GLYPH_CLOCK -> {
+                for (i in 0..11) out[i] = 0.45f
+                out[11] = 1f
+                out[24] = 0.9f; out[25] = 0.5f
+                out[33] = 0.75f
+            }
+
+            GlyphToyType.RPS_GAME -> {
+                for (i in GlyphMapping.B_RANGE) out[i] = 0.85f
+                for (i in 4..15) out[i] = 0.35f
+                out[21] = 0.9f; out[29] = 0.9f
+            }
+
+            GlyphToyType.COMPASS -> {
+                out[19] = 1f; out[18] = 0.5f; out[20] = 0.5f
+                out[33] = 0.2f
+            }
+
+            GlyphToyType.STOPWATCH -> {
+                for (i in 0..9) out[i] = 0.2f + (i / 10f) * 0.8f
+                out[31] = 0.9f
+            }
+
+            GlyphToyType.BATTERY_ORB -> {
+                val pct = readBatteryPercentNow()
+                val lit = ((pct / 100f) * 20f).toInt().coerceIn(0, 20)
+                for (i in 0 until lit) out[i] = 0.85f
+                out[33] = 0.6f
+            }
         }
         return out
     }
@@ -367,6 +488,36 @@ class GlyphToysEngine(
     override fun onSensorChanged(event: SensorEvent?) {
         event ?: return
         val toy = _activeToy.value ?: return
+
+        // North Compass heading via Rotation Vector (preferred) or Accel + Magnetometer fallback.
+        if (toy == GlyphToyType.COMPASS) {
+            when (event.sensor.type) {
+                Sensor.TYPE_ROTATION_VECTOR -> {
+                    SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+                    SensorManager.getOrientation(rotMatrix, orientationAngles)
+                    val azDeg = ((Math.toDegrees(orientationAngles[0].toDouble()).toFloat()) + 360f) % 360f
+                    updateCompassHeading(azDeg)
+                }
+
+                Sensor.TYPE_ACCELEROMETER -> {
+                    System.arraycopy(event.values, 0, accelValuesForCompass, 0, 3)
+                    hasAccelSampleForCompass = true
+                    if (hasMagSample && SensorManager.getRotationMatrix(rotMatrix, null, accelValuesForCompass, magValues)) {
+                        SensorManager.getOrientation(rotMatrix, orientationAngles)
+                        val azDeg = ((Math.toDegrees(orientationAngles[0].toDouble()).toFloat()) + 360f) % 360f
+                        updateCompassHeading(azDeg)
+                    }
+                }
+
+                Sensor.TYPE_MAGNETIC_FIELD -> {
+                    System.arraycopy(event.values, 0, magValues, 0, 3)
+                    hasMagSample = true
+                }
+            }
+            return
+        }
+
+        if (event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
         val ax = event.values[0]
         val ay = event.values[1]
         val az = event.values[2]
@@ -428,6 +579,7 @@ class GlyphToysEngine(
                 GlyphToyType.SPIN_ROULETTE -> triggerSpin()
                 GlyphToyType.POCKET_DICE -> triggerDiceRoll()
                 GlyphToyType.GLYPH_PET -> triggerPetDizzy()
+                GlyphToyType.RPS_GAME -> triggerRps()
                 else -> Unit
             }
         }
@@ -983,6 +1135,300 @@ class GlyphToysEngine(
                 delay(24L)
             }
         }
+    }
+
+    // ==================== 10. GLYPH CLOCK (PHONE 3 STYLE) ====================
+
+    private fun startClockLoop() {
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            while (isActive && _activeToy.value == GlyphToyType.GLYPH_CLOCK) {
+                renderClockNow()
+                delay(200L)
+            }
+        }
+    }
+
+    private fun renderClockNow() {
+        val cal = Calendar.getInstance()
+        val hh24 = cal.get(Calendar.HOUR_OF_DAY)
+        val hh12 = (cal.get(Calendar.HOUR)).let { if (it == 0) 12 else it }
+        val mm = cal.get(Calendar.MINUTE)
+        val ss = cal.get(Calendar.SECOND)
+        val ms = cal.get(Calendar.MILLISECOND)
+        _headlineValue.value = "%02d:%02d:%02d".format(hh24, mm, ss)
+        _statusText.value = "C: Hour ($hh12) · A: Min ($mm) · B: Sec"
+
+        val frame = FloatArray(GlyphMapping.CHANNEL_COUNT)
+        // Hours filled smoothly along Arc C (1..12 mapped across 0..19)
+        val hourMaxIdx = ((hh12 / 12f) * 19f).toInt().coerceIn(0, 19)
+        for (i in 0..hourMaxIdx) {
+            frame[i] = if (i == hourMaxIdx) 1f else 0.34f
+        }
+        // Minutes glow along Arc A (0..59 mapped across 20..30)
+        val minPos = 20f + (mm / 59f) * 10f
+        for (i in GlyphMapping.A_RANGE) {
+            val d = abs(i - minPos)
+            frame[i] = exp(-(d * d) / 1.8f).coerceIn(0f, 1f)
+        }
+        // Live seconds heartbeat pulse on Strip B
+        val secPhase = (ss + ms / 1000f) / 60f * 4f
+        val pulseIdx = 31 + ((ss % 5))
+        val subPulse = 1f - (ms / 1000f)
+        for (i in GlyphMapping.B_RANGE) {
+            frame[i] = if (i == pulseIdx) (0.35f + subPulse * 0.65f) else (0.08f + (sin(secPhase) * 0.04f).coerceAtLeast(0f))
+        }
+        glyphController.setChannels(frame)
+    }
+
+    // ==================== 11. ROCK · PAPER · SCISSORS ====================
+
+    private fun triggerRps() {
+        if (_isBusy.value) return
+        _isBusy.value = true
+        _headlineValue.value = "3…"
+        _statusText.value = "Ready!"
+        actionJob?.cancel()
+        actionJob = scope.launch {
+            try {
+                val n = GlyphMapping.CHANNEL_COUNT
+                // 3-beat countdown: Strip B -> Arc A -> Arc C
+                val beats = listOf(
+                    "3" to GlyphMapping.B_RANGE,
+                    "2" to GlyphMapping.A_RANGE,
+                    "1" to GlyphMapping.C_RANGE
+                )
+                for ((label, range) in beats) {
+                    _headlineValue.value = label
+                    _statusText.value = "Shake…"
+                    val beatFrame = FloatArray(n)
+                    for (i in range) beatFrame[i] = 1f
+                    glyphController.setChannels(beatFrame)
+                    hapticClick()
+                    delay(260L)
+                    glyphController.setChannels(FloatArray(n))
+                    delay(170L)
+                }
+
+                when (Random.nextInt(3)) {
+                    0 -> { // ROCK — dense solid Strip B
+                        _headlineValue.value = "ROCK"
+                        _statusText.value = "Solid Strip B"
+                        val f = FloatArray(n)
+                        for (i in GlyphMapping.B_RANGE) f[i] = 1f
+                        repeat(2) {
+                            glyphController.setChannels(f)
+                            hapticHeavy()
+                            delay(160L)
+                            glyphController.setChannels(FloatArray(n))
+                            delay(90L)
+                        }
+                        glyphController.setChannels(f)
+                    }
+
+                    1 -> { // PAPER — wide full Arc C sheet
+                        _headlineValue.value = "PAPER"
+                        _statusText.value = "Full Arc C sheet"
+                        val f = FloatArray(n)
+                        for (i in GlyphMapping.C_RANGE) f[i] = 1f
+                        repeat(2) {
+                            glyphController.setChannels(f)
+                            hapticClick()
+                            delay(160L)
+                            glyphController.setChannels(FloatArray(n))
+                            delay(90L)
+                        }
+                        glyphController.setChannels(f)
+                    }
+
+                    else -> { // SCISSORS — twin V-blades on Arc A ends
+                        _headlineValue.value = "SCISSORS"
+                        _statusText.value = "Split blades on Arc A"
+                        val f = FloatArray(n)
+                        for (i in 20..22) f[i] = 1f
+                        for (i in 28..30) f[i] = 1f
+                        repeat(2) {
+                            glyphController.setChannels(f)
+                            hapticTick()
+                            delay(160L)
+                            glyphController.setChannels(FloatArray(n))
+                            delay(90L)
+                        }
+                        glyphController.setChannels(f)
+                    }
+                }
+                delay(1_200L)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    // ==================== 12. NORTH COMPASS ====================
+
+    private fun updateCompassHeading(rawAzimuthDeg: Float) {
+        val diff = ((rawAzimuthDeg - smoothedCompassDeg + 540f) % 360f) - 180f
+        smoothedCompassDeg = (smoothedCompassDeg + diff * 0.22f + 360f) % 360f
+        compassHeadingDeg = smoothedCompassDeg
+        val distNorth = minOf(smoothedCompassDeg, 360f - smoothedCompassDeg)
+        val facingNorth = distNorth <= 5f
+        if (facingNorth && !wasFacingNorth) {
+            hapticTick()
+        }
+        wasFacingNorth = facingNorth
+    }
+
+    private fun startCompassLoop() {
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            while (isActive && _activeToy.value == GlyphToyType.COMPASS) {
+                val heading = compassHeadingDeg
+                val cardinal = when {
+                    heading < 22.5f || heading >= 337.5f -> "N"
+                    heading < 67.5f -> "NE"
+                    heading < 112.5f -> "E"
+                    heading < 157.5f -> "SE"
+                    heading < 202.5f -> "S"
+                    heading < 247.5f -> "SW"
+                    heading < 292.5f -> "W"
+                    else -> "NW"
+                }
+                val distNorth = minOf(heading, 360f - heading)
+                val lockedN = distNorth <= 5f
+                _headlineValue.value = "${heading.toInt()}° $cardinal"
+                _statusText.value = if (lockedN) "Locked on North" else "Turn toward top of ring"
+
+                // Point the glowing North bead around the C + A ring opposite the phone heading.
+                val northWorldAngleDeg = GlyphMapping.normalizeAngle(270f - heading)
+                val frame = FloatArray(GlyphMapping.CHANNEL_COUNT)
+                var bestIdx = 19
+                var bestDist = 999f
+                for (seg in GlyphMapping.segments) {
+                    val d = GlyphMapping.angularDistance(seg.centerAngleDeg, northWorldAngleDeg)
+                    if (d < bestDist) {
+                        bestDist = d
+                        bestIdx = seg.index
+                    }
+                    if (seg.index in GlyphMapping.C_RANGE || seg.index in GlyphMapping.A_RANGE) {
+                        frame[seg.index] = exp(-(d * d) / 140f).coerceIn(0f, 1f)
+                    }
+                }
+                if (lockedN) {
+                    frame[19] = 1f
+                    frame[20] = 1f
+                    frame[33] = 0.55f
+                } else {
+                    frame[bestIdx] = maxOf(frame[bestIdx], 0.95f)
+                }
+                glyphController.setChannels(frame)
+                delay(40L)
+            }
+        }
+    }
+
+    private fun registerCompassSensors() {
+        if (compassRegistered) return
+        runCatching {
+            if (rotationVectorSensor != null) {
+                sensorManager.registerListener(this, rotationVectorSensor, SensorManager.SENSOR_DELAY_GAME)
+                compassRegistered = true
+            } else if (accelerometer != null && magnetometer != null) {
+                sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_GAME)
+                sensorManager.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_GAME)
+                compassRegistered = true
+            }
+        }
+    }
+
+    private fun unregisterCompassSensors() {
+        if (compassRegistered) {
+            runCatching { sensorManager.unregisterListener(this) }
+            compassRegistered = false
+        }
+    }
+
+    // ==================== 13. STOPWATCH (PHONE 3 STYLE) ====================
+
+    private fun startStopwatchLoop() {
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            while (isActive && _activeToy.value == GlyphToyType.STOPWATCH) {
+                val elapsedMs = if (_stopwatchRunning.value) {
+                    stopwatchAccumulatedMs + (System.currentTimeMillis() - stopwatchStartedAtMs).coerceAtLeast(0L)
+                } else {
+                    stopwatchAccumulatedMs
+                }
+                val totalTenths = elapsedMs / 100L
+                val tenths = (totalTenths % 10L).toInt()
+                val totalSec = elapsedMs / 1000L
+                val sec = (totalSec % 60L).toInt()
+                val min = (totalSec / 60L).toInt()
+                _headlineValue.value = "%02d:%02d.%d".format(min, sec, tenths)
+
+                val frame = FloatArray(GlyphMapping.CHANNEL_COUNT)
+                val progress = ((elapsedMs % 60_000L) / 60_000f)
+                val headSlot = (progress * spinRing.size).toInt().coerceIn(0, spinRing.lastIndex)
+                for (k in 0..headSlot) {
+                    val tailFade = if (k == headSlot) 1f else 0.16f + 0.35f * (k.toFloat() / spinRing.size)
+                    frame[spinRing[k]] = tailFade
+                }
+                // Count elapsed minutes along Strip B (up to 5 minutes displayed directly)
+                val minLit = min.coerceAtMost(GlyphMapping.B_RANGE.count())
+                for (m in 0 until minLit) {
+                    frame[GlyphMapping.B_RANGE.first + m] = 0.95f
+                }
+                glyphController.setChannels(frame)
+                delay(50L)
+            }
+        }
+    }
+
+    // ==================== 14. BATTERY ORB (PHONE 3 STYLE) ====================
+
+    private fun startBatteryOrbLoop() {
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            var tick = 0
+            while (isActive && _activeToy.value == GlyphToyType.BATTERY_ORB) {
+                renderBatteryOrbNow(tick)
+                tick++
+                delay(120L)
+            }
+        }
+    }
+
+    private fun renderBatteryOrbNow(tick: Int) {
+        val pct = readBatteryPercentNow()
+        val charging = petCharging
+        _headlineValue.value = "$pct%"
+        _statusText.value = if (charging) "Charging flow active" else "Arc C battery gauge"
+
+        val frame = FloatArray(GlyphMapping.CHANNEL_COUNT)
+        val litCount = ((pct / 100f) * GlyphMapping.C_RANGE.count()).toInt().coerceIn(0, GlyphMapping.C_RANGE.count())
+        for (i in 0 until litCount) {
+            frame[i] = if (charging && i == (tick % litCount.coerceAtLeast(1))) 1f else 0.72f
+        }
+        if (charging) {
+            // Flowing charge ripple along Strip B
+            val wavePos = tick % GlyphMapping.B_RANGE.count()
+            for (k in 0 until GlyphMapping.B_RANGE.count()) {
+                val dist = abs(k - wavePos)
+                frame[GlyphMapping.B_RANGE.first + k] = (1f - dist * 0.35f).coerceIn(0.15f, 1f)
+            }
+        } else if (pct <= 15) {
+            // Subtle low-battery warning blink on B3
+            frame[33] = if ((tick / 4) % 2 == 0) 1f else 0.1f
+        }
+        glyphController.setChannels(frame)
+    }
+
+    private fun readBatteryPercentNow(): Int {
+        val intent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return 0
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        return if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 0
     }
 
     private fun hapticHeartbeat() {

@@ -216,6 +216,41 @@ enum class GlyphToyType(
         subtitle = "Flick for Kick (C), Snare (A), Hi-Hat (B)",
         actionLabel = "Kick",
         usesSensor = true
+    ),
+    GLYPH_CLOCK(
+        title = "Glyph Clock",
+        shortLabel = "Clock",
+        subtitle = "Hours on C · Minutes on A · Seconds on B",
+        actionLabel = "Refresh",
+        usesSensor = false
+    ),
+    RPS_GAME(
+        title = "Rock Paper Scissors",
+        shortLabel = "RPS",
+        subtitle = "Shake or tap for 3-beat reveal",
+        actionLabel = "Play",
+        usesSensor = true
+    ),
+    COMPASS(
+        title = "North Compass",
+        shortLabel = "Compass",
+        subtitle = "Live magnetic North needle on C + A",
+        actionLabel = null,
+        usesSensor = true
+    ),
+    STOPWATCH(
+        title = "Stopwatch",
+        shortLabel = "Watch",
+        subtitle = "Seconds sweep C + A · Minutes on B",
+        actionLabel = "Start / Pause",
+        usesSensor = false
+    ),
+    BATTERY_ORB(
+        title = "Battery Orb",
+        shortLabel = "Battery",
+        subtitle = "Live % gauge on C · Charge flow on B",
+        actionLabel = "Refresh",
+        usesSensor = false
     )
 }
 

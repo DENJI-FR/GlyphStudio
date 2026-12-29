@@ -62,6 +62,10 @@ class GlyphController(context: Context) {
     private var initialized = false
     private var lastBindAttemptMs = 0L
     private var lastReconnectAttemptMs = 0L
+    @Volatile
+    private var lastSessionOpenMs = 0L
+    @Volatile
+    private var lastHardwarePushMs = 0L
 
     private val lock = Any()
 
@@ -87,6 +91,12 @@ class GlyphController(context: Context) {
      */
     val isSessionOpen: Boolean
         get() = sessionOpen
+
+    val isServiceConnected: Boolean
+        get() = serviceConnected
+
+    val lastPushAgeMs: Long
+        get() = if (lastHardwarePushMs == 0L) -1L else (System.currentTimeMillis() - lastHardwarePushMs).coerceAtLeast(0L)
 
     val isHardwarePhone3a: Boolean
         get() = try {
@@ -428,6 +438,34 @@ class GlyphController(context: Context) {
         }
     }
 
+    /**
+     * Re-calls `openSession()` gently if the session has been idle/open longer than [staleAfterMs]
+     * in case Nothing OS silently reclaimed LED ownership without firing `onServiceDisconnected`.
+     * Never unbinds or disturbs an active frame push within the threshold.
+     */
+    fun refreshSessionIfStale(staleAfterMs: Long = 20_000L): Boolean {
+        synchronized(lock) {
+            if (!isHardwarePhone3a) return false
+            if (!sessionOpen || !serviceConnected || glyphManager == null) {
+                return ensureSessionIfConnectedLocked(allowRebind = true)
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastSessionOpenMs < staleAfterMs) {
+                return true
+            }
+            return try {
+                glyphManager?.openSession()
+                lastSessionOpenMs = now
+                true
+            } catch (t: Throwable) {
+                sessionOpen = false
+                _lastError.value = t.message
+                Log.w(TAG, "refreshSessionIfStale() failed; will reconnect", t)
+                ensureSessionIfConnectedLocked(allowRebind = true)
+            }
+        }
+    }
+
     private fun registerAndOpenSessionLocked(reason: String): Boolean {
         val manager = glyphManager ?: return false
         if (!serviceConnected) {
@@ -445,6 +483,7 @@ class GlyphController(context: Context) {
             }
             manager.openSession()
             sessionOpen = true
+            lastSessionOpenMs = System.currentTimeMillis()
             _lastError.value = null
             _connectionState.value = GlyphConnectionState.Connected
             Log.i(TAG, "Glyph session opened ($reason) for Phone (3a) (DEVICE_24111)")
@@ -479,6 +518,7 @@ class GlyphController(context: Context) {
         try {
             val hw = toHardwareValues(normalizedFrame, _masterBrightness.value)
             manager.setFrameColors(hw)
+            lastHardwarePushMs = System.currentTimeMillis()
         } catch (e: GlyphException) {
             sessionOpen = false
             _lastError.value = e.message

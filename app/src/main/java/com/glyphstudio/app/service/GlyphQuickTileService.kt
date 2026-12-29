@@ -40,6 +40,7 @@ class GlyphQuickTileService : TileService() {
         super.onClick()
         val controller = app.glyphController
         controller.init()
+        controller.ensureSessionOpen()
 
         app.appScope.launch {
             val selectedMode = app.animationStore.quickTileModeFlow.first()
