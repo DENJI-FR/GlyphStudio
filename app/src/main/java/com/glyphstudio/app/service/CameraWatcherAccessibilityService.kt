@@ -18,23 +18,42 @@ import kotlinx.coroutines.flow.asStateFlow
  * Lightweight AccessibilityService detecting when the stock Nothing Camera app
  * (`com.nothing.camera`) is open AND actively recording video.
  *
- * Battery & Privacy hygiene:
- * - Processes `TYPE_WINDOW_CONTENT_CHANGED` events **ONLY** while the foreground app is
- *   `com.nothing.camera`; content events from every other app are immediately ignored.
- * - Throttles `rootInActiveWindow` node inspection to at most once every `300ms` (with a single
- *   trailing check so stopping recording turns Strip B off promptly).
- * - Never stores, logs off-device, or uploads any screen content.
+ * Reliability against single-blink dropouts:
+ * - Uses **BFS** (instead of DFS) with a generous `450`-node / `18`-depth budget so the recording
+ *   timer and stop/pause buttons are never starved behind deep filter/zoom carousels.
+ * - Inspects both `rootInActiveWindow` and interactive `com.nothing.camera` windows so transient
+ *   system overlays or floating shutters don't blind detection.
+ * - Matches `text`, `contentDescription`, `stateDescription`, and recording-specific
+ *   `viewIdResourceName` tokens, plus `MM:SS` / `HH:MM:SS` (ASCII or full-width/ratio colons).
+ * - Applies hysteresis (`MISS_CONFIRM_MS = 1_500ms` AND `MIN_CONSECUTIVE_MISSES = 3`) before
+ *   clearing `_isStockCameraRecording` while still inside `com.nothing.camera`, so digit-flip
+ *   animations or brief chrome hides never kill the blink loop after a single pulse.
+ * - Clears `_isStockCameraRecording` **immediately** when leaving `com.nothing.camera`.
  */
 class CameraWatcherAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastInspectMs = 0L
+    private var lastPositiveMatchMs = 0L
+    private var consecutiveMisses = 0
     private var trailingCheckScheduled = false
+    private var heartbeatRunning = false
 
     private val trailingInspectRunnable = Runnable {
         trailingCheckScheduled = false
         if (_isStockCameraOpen.value) {
             inspectStockCameraWindow()
+        }
+    }
+
+    private val heartbeatRunnable = object : Runnable {
+        override fun run() {
+            if (!_isStockCameraOpen.value) {
+                heartbeatRunning = false
+                return
+            }
+            inspectStockCameraWindow()
+            mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
         }
     }
 
@@ -62,12 +81,11 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
             _foregroundPackage.value = pkg
         }
 
-        val isStockCam = pkg == STOCK_CAMERA_PACKAGE
+        val isStockCam = isStockCameraPackage(pkg)
         _isStockCameraOpen.value = isStockCam
 
         if (!isStockCam) {
-            mainHandler.removeCallbacks(trailingInspectRunnable)
-            trailingCheckScheduled = false
+            stopMonitoringCallbacks()
             lastInspectMs = 0L
             clearRecordingSignal()
             if (pkgChanged) {
@@ -77,6 +95,7 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
             if (pkgChanged) {
                 Log.d(TAG, "fgPkg=$pkg stockCameraOpen=true")
             }
+            startHeartbeat()
             scheduleThrottledInspection()
         }
     }
@@ -84,9 +103,23 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
     private fun handleWindowContentChanged(event: AccessibilityEvent) {
         // Strictly ignore content events from every app other than com.nothing.camera.
         if (!_isStockCameraOpen.value) return
-        val pkg = event.packageName?.toString()?.trim()
-        if (pkg != STOCK_CAMERA_PACKAGE) return
+        val pkg = event.packageName?.toString()?.trim() ?: return
+        if (!isStockCameraPackage(pkg)) return
         scheduleThrottledInspection()
+    }
+
+    private fun startHeartbeat() {
+        if (heartbeatRunning) return
+        heartbeatRunning = true
+        mainHandler.removeCallbacks(heartbeatRunnable)
+        mainHandler.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS)
+    }
+
+    private fun stopMonitoringCallbacks() {
+        mainHandler.removeCallbacks(trailingInspectRunnable)
+        mainHandler.removeCallbacks(heartbeatRunnable)
+        trailingCheckScheduled = false
+        heartbeatRunning = false
     }
 
     private fun scheduleThrottledInspection() {
@@ -98,75 +131,133 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
             inspectStockCameraWindow()
         } else if (!trailingCheckScheduled) {
             trailingCheckScheduled = true
-            mainHandler.postDelayed(trailingInspectRunnable, (INSPECT_THROTTLE_MS - elapsed).coerceAtLeast(50L))
+            mainHandler.postDelayed(
+                trailingInspectRunnable,
+                (INSPECT_THROTTLE_MS - elapsed).coerceAtLeast(50L)
+            )
         }
     }
 
     private fun inspectStockCameraWindow() {
-        lastInspectMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        lastInspectMs = now
         if (!_isStockCameraOpen.value) {
             clearRecordingSignal()
             return
         }
 
-        val root = try {
-            rootInActiveWindow
-        } catch (t: Throwable) {
-            Log.w(TAG, "rootInActiveWindow unavailable: ${t.message}")
-            null
-        } ?: return
-
-        val rootPkg = root.packageName?.toString()
-        if (rootPkg != null && rootPkg != STOCK_CAMERA_PACKAGE && !isTransientOverlayPackage(rootPkg)) {
-            _isStockCameraOpen.value = false
-            clearRecordingSignal()
+        val roots = collectStockCameraRoots()
+        if (roots.isEmpty()) {
+            // Transient null window (e.g. during orientation/animation/chrome fade) — keep state steady.
             return
         }
 
-        val match = findRecordingSignal(root)
+        var match: String? = null
+        for (root in roots) {
+            match = findRecordingSignalBfs(root)
+            if (match != null) break
+        }
+
         if (match != null) {
+            lastPositiveMatchMs = now
+            consecutiveMisses = 0
             _isStockCameraRecording.value = true
             _matchedRecordingText.value = match
-        } else {
-            clearRecordingSignal()
+        } else if (_isStockCameraRecording.value) {
+            consecutiveMisses++
+            val silentMs = now - lastPositiveMatchMs
+            // Hysteresis: avoid single-tick blink dropouts during timer animations or UI transitions.
+            if (consecutiveMisses >= MIN_CONSECUTIVE_MISSES && silentMs >= MISS_CONFIRM_MS) {
+                clearRecordingSignal()
+            }
         }
     }
 
+    private fun collectStockCameraRoots(): List<AccessibilityNodeInfo> {
+        val results = ArrayList<AccessibilityNodeInfo>(2)
+        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+        if (activeRoot != null) {
+            val activePkg = activeRoot.packageName?.toString()?.trim()
+            if (activePkg == null || isStockCameraPackage(activePkg)) {
+                results.add(activeRoot)
+            } else if (!isTransientOverlayPackage(activePkg)) {
+                // Only close stock camera state when the active window truly belongs to another app.
+                _isStockCameraOpen.value = false
+                stopMonitoringCallbacks()
+                clearRecordingSignal()
+                return emptyList()
+            }
+        }
+
+        // Fallback / supplemental check over interactive windows belonging to com.nothing.camera.
+        runCatching {
+            val interactive = windows ?: return@runCatching
+            for (win in interactive) {
+                val root = win.root ?: continue
+                val pkg = root.packageName?.toString()?.trim() ?: continue
+                if (isStockCameraPackage(pkg) && results.none { it == root }) {
+                    results.add(root)
+                }
+            }
+        }
+        return results
+    }
+
     /**
-     * Bounded DFS over visible nodes inside `com.nothing.camera` looking for:
-     * 1. A visible recording timer matching `\b\d{1,2}:\d{2}\b` (ignoring idle `"00:00"`), OR
-     * 2. A button/control whose `text` or `contentDescription` (case-insensitive) contains
-     *    `"stop recording"`, `"pause recording"`, `"pause"`, or `"stop video"`.
+     * Bounded BFS over nodes inside `com.nothing.camera` looking for:
+     * 1. A visible recording timer (`MM:SS` or `HH:MM:SS`, ASCII/full-width/ratio colons, ignoring `00:00`).
+     * 2. A visible control whose `text`, `contentDescription`, or `stateDescription` matches
+     *    stop/pause/resume recording labels.
+     * 3. A visible node whose `viewIdResourceName` clearly identifies an active recording timer/pause/stop control.
      */
-    private fun findRecordingSignal(root: AccessibilityNodeInfo): String? {
-        val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
-        stack.addLast(root to 0)
+    private fun findRecordingSignalBfs(root: AccessibilityNodeInfo): String? {
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(root to 0)
         var visited = 0
 
-        while (stack.isNotEmpty() && visited < MAX_NODES_PER_SCAN) {
-            val (node, depth) = stack.removeLast()
+        while (queue.isNotEmpty() && visited < MAX_NODES_PER_SCAN) {
+            val (node, depth) = queue.removeFirst()
             visited++
 
             val isVisible = runCatching { node.isVisibleToUser }.getOrDefault(false)
-            if (!isVisible) continue
+            if (isVisible) {
+                val text = runCatching { node.text?.toString()?.trim() }.getOrNull().orEmpty()
+                if (text.isNotEmpty()) {
+                    val matched = matchSignalText(text)
+                    if (matched != null) return matched
+                }
 
-            val text = runCatching { node.text?.toString()?.trim() }.getOrNull().orEmpty()
-            val desc = runCatching { node.contentDescription?.toString()?.trim() }.getOrNull().orEmpty()
+                val desc = runCatching { node.contentDescription?.toString()?.trim() }.getOrNull().orEmpty()
+                if (desc.isNotEmpty()) {
+                    val matched = matchSignalText(desc)
+                    if (matched != null) return matched
+                }
 
-            if (text.isNotEmpty()) {
-                val matched = matchSignalText(text)
-                if (matched != null) return matched
-            }
-            if (desc.isNotEmpty()) {
-                val matched = matchSignalText(desc)
-                if (matched != null) return matched
+                val stateDesc = runCatching { node.stateDescription?.toString()?.trim() }.getOrNull().orEmpty()
+                if (stateDesc.isNotEmpty()) {
+                    val matched = matchSignalText(stateDesc)
+                    if (matched != null) return matched
+                }
+
+                val viewId = runCatching { node.viewIdResourceName?.lowercase() }.getOrNull().orEmpty()
+                if (viewId.isNotEmpty()) {
+                    for (token in RECORDING_VIEW_ID_TOKENS) {
+                        if (viewId.contains(token)) {
+                            val label = if (text.isNotEmpty()) text else viewId.substringAfterLast('/')
+                            // Ignore idle 00:00 timer views matched solely by view ID.
+                            if (!isIdleTimerString(label)) {
+                                return label.take(MAX_MATCH_LABEL_LEN)
+                            }
+                        }
+                    }
+                }
             }
 
             if (depth < MAX_SCAN_DEPTH) {
                 val count = runCatching { node.childCount }.getOrDefault(0)
                 for (i in 0 until count) {
                     val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-                    stack.addLast(child to (depth + 1))
+                    queue.addLast(child to (depth + 1))
                 }
             }
         }
@@ -175,7 +266,7 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
 
     private fun matchSignalText(raw: String): String? {
         val timerMatch = TIMER_REGEX.find(raw)?.value
-        if (timerMatch != null && timerMatch != "00:00" && timerMatch != "0:00") {
+        if (timerMatch != null && !isIdleTimerString(timerMatch)) {
             return timerMatch.take(MAX_MATCH_LABEL_LEN)
         }
         val lower = raw.lowercase()
@@ -187,14 +278,20 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun isIdleTimerString(value: String): Boolean {
+        val normalized = value.trim().replace('\uFF1A', ':').replace('\u2236', ':')
+        return normalized == "00:00" || normalized == "0:00" || normalized == "00:00:00" || normalized == "0:00:00"
+    }
+
     private fun clearRecordingSignal() {
+        consecutiveMisses = 0
+        lastPositiveMatchMs = 0L
         _isStockCameraRecording.value = false
         _matchedRecordingText.value = ""
     }
 
     override fun onInterrupt() {
-        mainHandler.removeCallbacks(trailingInspectRunnable)
-        trailingCheckScheduled = false
+        stopMonitoringCallbacks()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -208,11 +305,14 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
     }
 
     private fun resetState() {
-        mainHandler.removeCallbacks(trailingInspectRunnable)
-        trailingCheckScheduled = false
+        stopMonitoringCallbacks()
         _isServiceConnected.value = false
         _isStockCameraOpen.value = false
         clearRecordingSignal()
+    }
+
+    private fun isStockCameraPackage(pkg: String): Boolean {
+        return pkg == STOCK_CAMERA_PACKAGE || pkg.startsWith("$STOCK_CAMERA_PACKAGE.")
     }
 
     private fun isTransientOverlayPackage(pkg: String): Boolean {
@@ -224,22 +324,40 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
         private const val TAG = "CameraWatcherA11y"
         const val STOCK_CAMERA_PACKAGE = "com.nothing.camera"
         private const val INSPECT_THROTTLE_MS = 300L
-        private const val MAX_SCAN_DEPTH = 12
-        private const val MAX_NODES_PER_SCAN = 180
+        private const val HEARTBEAT_INTERVAL_MS = 700L
+        private const val MISS_CONFIRM_MS = 1_500L
+        private const val MIN_CONSECUTIVE_MISSES = 3
+        private const val MAX_SCAN_DEPTH = 18
+        private const val MAX_NODES_PER_SCAN = 450
         private const val MAX_MATCH_LABEL_LEN = 40
 
-        private val TIMER_REGEX = Regex("""\b\d{1,2}:\d{2}\b""")
+        private val TIMER_REGEX = Regex("""\b\d{1,2}[:\uFF1A\u2236]\d{2}(?:[:\uFF1A\u2236]\d{2})?\b""")
         private val RECORDING_KEYWORDS = listOf(
             "stop recording",
             "pause recording",
+            "resume recording",
             "stop video",
-            "pause"
+            "pause",
+            "resume"
+        )
+        private val RECORDING_VIEW_ID_TOKENS = listOf(
+            "recording_time",
+            "record_time",
+            "video_time",
+            "pause_button",
+            "btn_pause",
+            "stop_recording",
+            "rec_indicator"
         )
 
         private val IGNORED_PACKAGES = setOf(
             "android",
             "com.android.systemui",
             "com.nothing.systemui",
+            "com.nothing.glyph",
+            "com.nothing.thirdparty",
+            "com.nothing.essentialspace",
+            "com.android.cameraextensions",
             "com.google.android.permissioncontroller",
             "com.android.permissioncontroller",
             "com.android.packageinstaller",
@@ -249,7 +367,8 @@ class CameraWatcherAccessibilityService : AccessibilityService() {
 
         private val IGNORED_PREFIXES = listOf(
             "com.android.inputmethod.",
-            "com.samsung.android.honeyboard"
+            "com.samsung.android.honeyboard",
+            "com.nothing.glyph."
         )
 
         private val _isServiceConnected = MutableStateFlow(false)

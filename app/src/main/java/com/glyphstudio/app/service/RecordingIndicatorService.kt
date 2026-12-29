@@ -294,6 +294,9 @@ class RecordingIndicatorService : Service() {
         }
     }
 
+    @Volatile
+    private var lastStockVideoDetectedMs = 0L
+
     /**
      * Reacts immediately whenever [CameraWatcherAccessibilityService] sees `com.nothing.camera`
      * open/close or start/stop recording video (zero polling delay).
@@ -304,10 +307,15 @@ class RecordingIndicatorService : Service() {
             combine(
                 CameraWatcherAccessibilityService.isStockCameraOpen,
                 CameraWatcherAccessibilityService.isStockCameraRecording
-            ) { isOpen, _ -> isOpen }.collectLatest { isOpen ->
+            ) { isOpen, isRecording -> isOpen to isRecording }.collectLatest { (isOpen, isRecording) ->
                 if (isOpen) {
+                    if (isRecording) {
+                        lastStockVideoDetectedMs = System.currentTimeMillis()
+                    }
                     refreshMicStateFromManager()
                     startActiveCameraPoll()
+                } else {
+                    lastStockVideoDetectedMs = 0L
                 }
                 evaluateState()
             }
@@ -420,6 +428,7 @@ class RecordingIndicatorService : Service() {
     }
 
     private fun evaluateState() {
+        val now = System.currentTimeMillis()
         val thirdPartyCamActive = synchronized(cameraLock) { unavailableCameraIds.isNotEmpty() }
         val stockCamFromA11y = CameraWatcherAccessibilityService.isStockCameraOpen.value
         val stockCamRecording = CameraWatcherAccessibilityService.isStockCameraRecording.value
@@ -439,9 +448,19 @@ class RecordingIndicatorService : Service() {
 
         // Video Only mode:
         // - Third-party cameras (Snapchat, Lens, etc.): require BOTH camera active AND micActive.
-        // - Stock Nothing Camera: require stockCamActive AND (UI recording node OR micActive fallback).
+        // - Stock Nothing Camera: require stockCamActive AND (UI recording node OR micActive fallback),
+        //   with a brief 1s grace hold so single-frame transitions never kill the blink after 1 pulse.
+        if (stockCamActive && (stockCamRecording || audioRecordingActive)) {
+            lastStockVideoDetectedMs = now
+        } else if (!stockCamActive) {
+            lastStockVideoDetectedMs = 0L
+        }
+        val withinStockGrace = stockCamActive &&
+            lastStockVideoDetectedMs > 0L &&
+            (now - lastStockVideoDetectedMs) < STOCK_RECORDING_GRACE_MS
+
         val thirdPartyVideoRecording = thirdPartyCamActive && audioRecordingActive
-        val stockVideoRecording = stockCamActive && (stockCamRecording || audioRecordingActive)
+        val stockVideoRecording = stockCamActive && (stockCamRecording || audioRecordingActive || withinStockGrace)
 
         val detected = currentEnabled && when (currentMode) {
             RecordingDetectionMode.VIDEO_ONLY -> thirdPartyVideoRecording || stockVideoRecording
@@ -745,6 +764,7 @@ class RecordingIndicatorService : Service() {
         private const val NOTIFICATION_ID = 3407
         private const val WATCHER_INTERVAL_MS = 450L
         private const val ACTIVE_POLL_INTERVAL_MS = 500L
+        private const val STOCK_RECORDING_GRACE_MS = 1_000L
         private const val MAX_RECENT_EVENTS = 3
         const val NOTHING_CAMERA_PACKAGE = "com.nothing.camera"
         const val ACTION_STOP = "com.glyphstudio.app.action.STOP_REC_INDICATOR"
