@@ -48,14 +48,19 @@ import kotlin.math.sin
 
 /**
  * Lightweight optional foreground service replicating a classic camcorder **Recording Indicator**
- * tally blink using ONLY a single selected pixel on Strip B (`B1–B5` → SDK indices `31..35`) or
- * `Full B Strip` (`-1`).
+ * tally blink on Strip B (`B1–B5` → SDK indices `31, 32, 33, 34, 35`) or a single pixel (`31..35`).
  *
- * Uses `foregroundServiceType="specialUse"` on Android 14+ so no unnecessary camera/microphone
- * runtime permission is required solely for availability callbacks.
- *
- * Priority rule: never interrupts or overwrites active Torch, Visualizer, Composer, Toys,
- * Quick Settings Tile, or other active Glyph sessions.
+ * Nothing OS reliability fixes:
+ * - Dynamic rear camera ID discovery via `CameraCharacteristics.LENS_FACING == LENS_FACING_BACK`.
+ * - Combines `AudioManager.AudioRecordingCallback` with a lightweight 500ms poll of
+ *   `activeRecordingConfigurations` ONLY while a rear camera is in use (Nothing OS stock Camera
+ *   sometimes omits callback events to third-party apps).
+ * - Defaults to [RecordingDetectionMode.CAMERA_ACTIVE] so it works reliably on Nothing OS out of
+ *   the box, while still offering `Camera + Audio (Video Only)` and `Video + Voice`.
+ * - Passes all 5 Strip B indices (`intArrayOf(31, 32, 33, 34, 35)`) together in a single
+ *   `GlyphController.setChannels(indices, brightness)` call on every pulse tick.
+ * - Uses `foregroundServiceType="specialUse"` with a persistent low-priority notification so
+ *   Android keeps it alive when switching to the Camera app.
  */
 class RecordingIndicatorService : Service() {
 
@@ -75,10 +80,11 @@ class RecordingIndicatorService : Service() {
     private var currentPixel = RecordingIndicatorDefaults.DEFAULT_PIXEL
     private var currentStyle = RecordingBlinkStyle.SMOOTH_PULSE
     private var currentBrightness = RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS
-    private var currentMode = RecordingDetectionMode.VIDEO_ONLY
+    private var currentMode = RecordingDetectionMode.CAMERA_ACTIVE
 
     private var blinkJob: Job? = null
     private var monitorJob: Job? = null
+    private var micPollJob: Job? = null
     private var prefsJob: Job? = null
     private var didWriteHardware = false
 
@@ -87,17 +93,28 @@ class RecordingIndicatorService : Service() {
 
     private val cameraAvailabilityCallback = object : CameraManager.AvailabilityCallback() {
         override fun onCameraUnavailable(cameraId: String) {
+            val isBack = isBackCamera(cameraId)
             synchronized(unavailableBackCameras) {
-                if (isBackCamera(cameraId)) {
+                if (isBack) {
                     unavailableBackCameras.add(cameraId)
                 }
+            }
+            if (isBack) {
+                // Start lightweight 500ms mic poll ONLY while the rear camera is in use.
+                refreshMicStateFromManager()
+                startMicPollWhileCameraInUse()
             }
             evaluateState()
         }
 
         override fun onCameraAvailable(cameraId: String) {
-            synchronized(unavailableBackCameras) {
+            val anyBackStillInUse = synchronized(unavailableBackCameras) {
                 unavailableBackCameras.remove(cameraId)
+                unavailableBackCameras.isNotEmpty()
+            }
+            if (!anyBackStillInUse) {
+                stopMicPoll()
+                refreshMicStateFromManager()
             }
             evaluateState()
         }
@@ -106,6 +123,7 @@ class RecordingIndicatorService : Service() {
     private val audioRecordingCallback = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
             audioRecordingActive = !configs.isNullOrEmpty()
+            _isMicActive.value = audioRecordingActive
             evaluateState()
         }
     }
@@ -115,6 +133,7 @@ class RecordingIndicatorService : Service() {
     override fun onCreate() {
         super.onCreate()
         _isServiceRunning.value = true
+        _isEnabled.value = true
         createNotificationChannel()
         startForegroundSafe(statusSubtitle = "Standing by")
 
@@ -124,6 +143,8 @@ class RecordingIndicatorService : Service() {
             return
         }
 
+        // Ensure the shared Glyph session stays initialized while the service runs.
+        app.glyphController.init()
         registerDetectionCallbacks()
         observeSettings()
         startPriorityWatcher()
@@ -131,10 +152,12 @@ class RecordingIndicatorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            _isEnabled.value = false
             stopBlinking(clearHardware = true)
             stopSelf()
             return START_NOT_STICKY
         }
+        _isEnabled.value = true
         startForegroundSafe(statusSubtitle = currentNotificationSubtitle())
         evaluateState()
         return START_STICKY
@@ -142,11 +165,15 @@ class RecordingIndicatorService : Service() {
 
     override fun onDestroy() {
         _isServiceRunning.value = false
+        _isEnabled.value = false
+        _isRearCameraOpen.value = false
+        _isMicActive.value = false
         _isRecordingDetected.value = false
         _isBlinking.value = false
         _isYieldingToPriority.value = false
         prefsJob?.cancel()
         monitorJob?.cancel()
+        stopMicPoll()
         stopBlinking(clearHardware = true)
         unregisterDetectionCallbacks()
         serviceScope.cancel()
@@ -174,6 +201,7 @@ class RecordingIndicatorService : Service() {
                 currentStyle = cfg.style
                 currentBrightness = cfg.brightness
                 currentMode = cfg.mode
+                _isEnabled.value = cfg.enabled
 
                 if (!cfg.enabled) {
                     stopBlinking(clearHardware = true)
@@ -204,8 +232,46 @@ class RecordingIndicatorService : Service() {
         }
     }
 
+    /**
+     * Lightweight 500ms poll of `activeRecordingConfigurations` active ONLY while a rear camera
+     * is unavailable — works around Nothing OS not always firing `AudioRecordingCallback` for the
+     * stock Camera app.
+     */
+    private fun startMicPollWhileCameraInUse() {
+        if (micPollJob?.isActive == true) return
+        micPollJob = serviceScope.launch {
+            while (isActive) {
+                val backInUse = synchronized(unavailableBackCameras) { unavailableBackCameras.isNotEmpty() }
+                if (!backInUse) break
+                val changed = refreshMicStateFromManager()
+                if (changed) {
+                    evaluateState()
+                }
+                delay(MIC_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopMicPoll() {
+        micPollJob?.cancel()
+        micPollJob = null
+    }
+
+    private fun refreshMicStateFromManager(): Boolean {
+        val activeNow = runCatching {
+            audioManager?.activeRecordingConfigurations?.isNotEmpty() ?: false
+        }.getOrDefault(false)
+        val changed = activeNow != audioRecordingActive
+        audioRecordingActive = activeNow
+        _isMicActive.value = activeNow
+        return changed
+    }
+
     private fun evaluateState() {
         val backInUse = synchronized(unavailableBackCameras) { unavailableBackCameras.isNotEmpty() }
+        _isRearCameraOpen.value = backInUse
+        _isMicActive.value = audioRecordingActive
+
         val detected = currentEnabled && when (currentMode) {
             RecordingDetectionMode.VIDEO_ONLY -> backInUse && audioRecordingActive
             RecordingDetectionMode.CAMERA_ACTIVE -> backInUse
@@ -339,9 +405,7 @@ class RecordingIndicatorService : Service() {
             if (am != null) {
                 am.registerAudioRecordingCallback(audioRecordingCallback, mainHandler)
                 audioCallbackRegistered = true
-                audioRecordingActive = runCatching {
-                    am.activeRecordingConfigurations.isNotEmpty()
-                }.getOrDefault(false)
+                refreshMicStateFromManager()
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to register AudioManager.AudioRecordingCallback", t)
@@ -372,6 +436,8 @@ class RecordingIndicatorService : Service() {
             unavailableBackCameras.clear()
         }
         audioRecordingActive = false
+        _isRearCameraOpen.value = false
+        _isMicActive.value = false
     }
 
     private fun isBackCamera(cameraId: String): Boolean {
@@ -481,10 +547,22 @@ class RecordingIndicatorService : Service() {
         private const val TAG = "RecordingIndicatorSvc"
         private const val CHANNEL_ID = "recording_indicator_channel"
         private const val NOTIFICATION_ID = 3407
+        private const val MIC_POLL_INTERVAL_MS = 500L
         const val ACTION_STOP = "com.glyphstudio.app.action.STOP_REC_INDICATOR"
+
+        val FULL_B_INDICES = intArrayOf(31, 32, 33, 34, 35)
+
+        private val _isEnabled = MutableStateFlow(false)
+        val isEnabled: StateFlow<Boolean> = _isEnabled.asStateFlow()
 
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
+
+        private val _isRearCameraOpen = MutableStateFlow(false)
+        val isRearCameraOpen: StateFlow<Boolean> = _isRearCameraOpen.asStateFlow()
+
+        private val _isMicActive = MutableStateFlow(false)
+        val isMicActive: StateFlow<Boolean> = _isMicActive.asStateFlow()
 
         private val _isRecordingDetected = MutableStateFlow(false)
         val isRecordingDetected: StateFlow<Boolean> = _isRecordingDetected.asStateFlow()
@@ -511,39 +589,36 @@ class RecordingIndicatorService : Service() {
                 Log.w(TAG, "POST_NOTIFICATIONS not granted; refusing to start foreground service.")
                 return false
             }
+            _isEnabled.value = true
             return runCatching {
                 val intent = Intent(context, RecordingIndicatorService::class.java)
                 ContextCompat.startForegroundService(context, intent)
                 true
             }.onFailure { err ->
+                _isEnabled.value = false
                 Log.e(TAG, "Could not start RecordingIndicatorService", err)
             }.getOrDefault(false)
         }
 
         fun stop(context: Context) {
+            _isEnabled.value = false
             runCatching {
                 context.stopService(Intent(context, RecordingIndicatorService::class.java))
             }
         }
 
         /**
-         * Builds and pushes an absolute 36-channel frame illuminating either a single Strip B
-         * pixel (`31..35`) or all 5 Strip B segments together (`31, 32, 33, 34, 35`) in one
-         * atomic `setChannels` call when [pixel] == [RecordingIndicatorDefaults.FULL_B_STRIP].
+         * Passes either a single Strip B pixel (`31..35`) or all 5 Strip B indices
+         * (`intArrayOf(31, 32, 33, 34, 35)`) together in a single `setChannels` call so the
+         * entire diagonal strip fades or blinks in perfect sync with zero stutter.
          */
         fun pushStripBFrame(app: GlyphStudioApp, pixel: Int, level: Float) {
-            val clamped = level.coerceIn(0f, 1f)
-            val frame = FloatArray(GlyphMapping.CHANNEL_COUNT)
-            if (clamped > 0f) {
-                if (pixel == RecordingIndicatorDefaults.FULL_B_STRIP || pixel !in GlyphMapping.B_RANGE) {
-                    for (idx in GlyphMapping.B_RANGE) {
-                        frame[idx] = clamped
-                    }
-                } else {
-                    frame[pixel] = clamped
-                }
+            val targetIndices = if (pixel == RecordingIndicatorDefaults.FULL_B_STRIP || pixel !in GlyphMapping.B_RANGE) {
+                FULL_B_INDICES
+            } else {
+                intArrayOf(pixel)
             }
-            app.glyphController.setChannels(frame)
+            app.glyphController.setChannels(targetIndices, level)
         }
     }
 }

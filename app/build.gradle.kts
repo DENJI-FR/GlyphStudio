@@ -15,8 +15,8 @@ android {
         applicationId = "com.glyphstudio.app"
         minSdk = 34
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.6.1"
+        versionCode = 9
+        versionName = "1.6.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

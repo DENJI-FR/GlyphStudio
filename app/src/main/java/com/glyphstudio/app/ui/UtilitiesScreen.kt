@@ -154,8 +154,10 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
     val recPixel by app.animationStore.recIndicatorPixelFlow.collectAsState(initial = RecordingIndicatorDefaults.DEFAULT_PIXEL)
     val recStyle by app.animationStore.recIndicatorStyleFlow.collectAsState(initial = RecordingBlinkStyle.SMOOTH_PULSE)
     val recBrightness by app.animationStore.recIndicatorBrightnessFlow.collectAsState(initial = RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS)
-    val recMode by app.animationStore.recIndicatorModeFlow.collectAsState(initial = RecordingDetectionMode.VIDEO_ONLY)
+    val recMode by app.animationStore.recIndicatorModeFlow.collectAsState(initial = RecordingDetectionMode.CAMERA_ACTIVE)
     val recServiceRunning by RecordingIndicatorService.isServiceRunning.collectAsState()
+    val recRearCamOpen by RecordingIndicatorService.isRearCameraOpen.collectAsState()
+    val recMicActive by RecordingIndicatorService.isMicActive.collectAsState()
     val recBlinking by RecordingIndicatorService.isBlinking.collectAsState()
     val recYielding by RecordingIndicatorService.isYieldingToPriority.collectAsState()
     val recPreviewRunning by app.isIndicatorPreviewRunning.collectAsState()
@@ -300,6 +302,53 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                         }
                     )
 
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SurfaceElevated)
+                            .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Service: ${if (recServiceRunning) "Running" else "Stopped"}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = if (recServiceRunning) TextPrimary else TextMuted
+                                )
+                                Text(
+                                    text = "Rear Cam: ${if (recRearCamOpen) "Open" else "Closed"}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = if (recRearCamOpen) TextPrimary else TextMuted
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Mic Active: ${if (recMicActive) "Yes" else "No"}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = if (recMicActive) TextPrimary else TextMuted
+                                )
+                                Text(
+                                    text = "Glyph: ${if (recBlinking || recPreviewRunning) "Blinking" else "Idle"}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = if (recBlinking || recPreviewRunning) NothingRed else TextMuted
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "Target Pixel (tap to flash ~1s)",
@@ -424,6 +473,13 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = recMode.subtitle,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = TextMuted
+                    )
 
                     Spacer(modifier = Modifier.height(12.dp))
                     StudioActionButton(

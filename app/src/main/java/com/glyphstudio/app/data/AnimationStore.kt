@@ -181,7 +181,7 @@ class AnimationStore(private val context: Context) {
 
     val recIndicatorModeFlow: Flow<RecordingDetectionMode> = context.glyphDataStore.data.map { prefs ->
         val raw = prefs[Keys.REC_INDICATOR_MODE]
-        RecordingDetectionMode.entries.find { it.name == raw } ?: RecordingDetectionMode.VIDEO_ONLY
+        RecordingDetectionMode.entries.find { it.name == raw } ?: RecordingDetectionMode.CAMERA_ACTIVE
     }
 
     suspend fun saveAnimations(list: List<GlyphAnimation>) {
@@ -521,7 +521,7 @@ class AnimationStore(private val context: Context) {
             prefs[Keys.REC_INDICATOR_PIXEL] = RecordingIndicatorDefaults.DEFAULT_PIXEL
             prefs[Keys.REC_INDICATOR_STYLE] = RecordingBlinkStyle.SMOOTH_PULSE.name
             prefs[Keys.REC_INDICATOR_BRIGHTNESS] = RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS
-            prefs[Keys.REC_INDICATOR_MODE] = RecordingDetectionMode.VIDEO_ONLY.name
+            prefs[Keys.REC_INDICATOR_MODE] = RecordingDetectionMode.CAMERA_ACTIVE.name
             prefs.remove(Keys.VIP_RULES_JSON)
         }
     }

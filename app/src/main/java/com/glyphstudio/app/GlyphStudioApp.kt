@@ -74,6 +74,7 @@ class GlyphStudioApp : Application() {
     override fun onCreate() {
         super.onCreate()
         glyphController = GlyphController(this)
+        glyphController.keepAlivePredicate = { shouldKeepHardwareAliveInBackground() }
         animationStore = AnimationStore(this)
         playbackEngine = PlaybackEngine(appScope, glyphController)
         composerEngine = ComposerEngine(this, appScope, glyphController)
@@ -250,6 +251,7 @@ class GlyphStudioApp : Application() {
             isQuickTileActive() ||
             flexEngine.isBedsideHoldingHardware() ||
             systemFeedbackEngine.thermalAlertActive.value ||
+            RecordingIndicatorService.isEnabled.value ||
             RecordingIndicatorService.isServiceRunning.value
     }
 

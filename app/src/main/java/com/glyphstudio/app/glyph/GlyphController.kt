@@ -192,21 +192,39 @@ class GlyphController(context: Context) {
     }
 
     /**
+     * Optional host predicate consulted by [pause] and [destroy] so background services
+     * (e.g. `RecordingIndicatorService`, Torch, Quick Tile) keep the Glyph session alive
+     * when `MainActivity` pauses or stops.
+     */
+    @Volatile
+    var keepAlivePredicate: (() -> Boolean)? = null
+
+    private fun shouldKeepSessionAlive(): Boolean {
+        return _torchEnabled.value || (keepAlivePredicate?.invoke() == true)
+    }
+
+    /**
      * Called when the host Activity pauses.
-     * Turns off LEDs ONLY when Torch override is OFF so the user's flashlight stays lit.
-     * Does NOT close the shared session during tab switches.
+     * Turns off LEDs ONLY when neither Torch nor [keepAlivePredicate] is active.
+     * Does NOT close the shared session during tab switches or background recording detection.
      */
     fun pause() {
-        if (!_torchEnabled.value) {
+        if (!shouldKeepSessionAlive()) {
             turnOff(force = false)
         }
     }
 
     /**
-     * Releases the Glyph session and unbinds the service when the app/activity is destroyed.
+     * Releases the Glyph session and unbinds the service when the app/activity is destroyed,
+     * unless Torch or [keepAlivePredicate] (such as an active Recording Indicator Service)
+     * requires keeping the session open in the background.
      */
     fun destroy() {
         synchronized(lock) {
+            if (shouldKeepSessionAlive()) {
+                Log.i(TAG, "Keeping Glyph session open on destroy() because background keep-alive is active.")
+                return
+            }
             try {
                 if (sessionOpen) {
                     if (!_torchEnabled.value) {
@@ -241,6 +259,36 @@ class GlyphController(context: Context) {
             if (i < intensities.size) intensities[i].coerceIn(0f, 1f) else 0f
         }
         synchronized(lock) {
+            if (!sessionOpen && isHardwarePhone3a) {
+                ensureSessionIfConnectedLocked()
+            }
+            if (_torchEnabled.value && snapshot.any { it < 1f }) {
+                _torchEnabled.value = false
+            }
+            _frame.value = snapshot
+            pushHardwareFrameLocked(snapshot)
+        }
+    }
+
+    /**
+     * Single-call absolute frame rendering that illuminates ONLY the given [indices]
+     * at [brightness] (`0f..1f`) while clearing all other channels, ensuring stutter-free sync
+     * (e.g. `intArrayOf(31, 32, 33, 34, 35)` for Full Strip B).
+     */
+    fun setChannels(indices: IntArray, brightness: Float) {
+        val clamped = brightness.coerceIn(0f, 1f)
+        val snapshot = FloatArray(GlyphMapping.CHANNEL_COUNT)
+        if (clamped > 0f) {
+            for (idx in indices) {
+                if (idx in 0 until GlyphMapping.CHANNEL_COUNT) {
+                    snapshot[idx] = clamped
+                }
+            }
+        }
+        synchronized(lock) {
+            if (!sessionOpen && isHardwarePhone3a) {
+                ensureSessionIfConnectedLocked()
+            }
             if (_torchEnabled.value && snapshot.any { it < 1f }) {
                 _torchEnabled.value = false
             }
