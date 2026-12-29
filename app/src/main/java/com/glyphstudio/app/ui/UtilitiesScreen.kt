@@ -158,9 +158,14 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
     val recServiceRunning by RecordingIndicatorService.isServiceRunning.collectAsState()
     val recRearCamOpen by RecordingIndicatorService.isRearCameraOpen.collectAsState()
     val recMicActive by RecordingIndicatorService.isMicActive.collectAsState()
+    val recNothingCamActive by RecordingIndicatorService.isNothingCameraActive.collectAsState()
+    val recLastCamId by RecordingIndicatorService.lastUnavailableCameraId.collectAsState()
+    val recLastCamFacing by RecordingIndicatorService.lastCameraFacing.collectAsState()
+    val recActiveBackIds by RecordingIndicatorService.activeUnavailableBackIds.collectAsState()
     val recBlinking by RecordingIndicatorService.isBlinking.collectAsState()
     val recYielding by RecordingIndicatorService.isYieldingToPriority.collectAsState()
     val recPreviewRunning by app.isIndicatorPreviewRunning.collectAsState()
+    var usageAccessGranted by remember { mutableStateOf(RecordingIndicatorService.hasUsageAccess(context)) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -190,11 +195,12 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
         app.flexEngine.startRadar()
     }
 
-    // Refresh Notification Access grant state on returning from Settings.
+    // Refresh Notification Access & Usage Access grant states on returning from Settings.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notifAccessGranted = GlyphNotificationListenerService.isAccessGranted(context)
+                usageAccessGranted = RecordingIndicatorService.hasUsageAccess(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -334,7 +340,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Mic Active: ${if (recMicActive) "Yes" else "No"}",
+                                    text = "Mic Active: $recMicActive",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
                                     color = if (recMicActive) TextPrimary else TextMuted
@@ -346,7 +352,50 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                     color = if (recBlinking || recPreviewRunning) NothingRed else TextMuted
                                 )
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Last Cam ID: ${recLastCamId ?: "None"} ($recLastCamFacing)",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = if (recLastCamId != null) TextPrimary else TextMuted
+                                )
+                                if (usageAccessGranted) {
+                                    Text(
+                                        text = "Nothing Cam: ${if (recNothingCamActive) "Yes" else "No"}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = if (recNothingCamActive) TextPrimary else TextMuted
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Active Back IDs: ${
+                                    if (recActiveBackIds.isEmpty()) "None"
+                                    else recActiveBackIds.sorted().joinToString(", ")
+                                }",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = if (recActiveBackIds.isNotEmpty()) TextPrimary else TextMuted
+                            )
                         }
+                    }
+
+                    if (recMode == RecordingDetectionMode.VIDEO_ONLY && !usageAccessGranted) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        StudioActionButton(
+                            label = "Enable Usage Access (Nothing Camera)",
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                }.onFailure {
+                                    Toast.makeText(context, "Open Settings → Usage access → GlyphStudio", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))

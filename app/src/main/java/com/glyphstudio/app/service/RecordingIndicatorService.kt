@@ -1,11 +1,14 @@
 package com.glyphstudio.app.service
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -50,17 +54,17 @@ import kotlin.math.sin
  * Lightweight optional foreground service replicating a classic camcorder **Recording Indicator**
  * tally blink on Strip B (`B1–B5` → SDK indices `31, 32, 33, 34, 35`) or a single pixel (`31..35`).
  *
- * Nothing OS reliability fixes:
- * - Dynamic rear camera ID discovery via `CameraCharacteristics.LENS_FACING == LENS_FACING_BACK`.
- * - Combines `AudioManager.AudioRecordingCallback` with a lightweight 500ms poll of
- *   `activeRecordingConfigurations` ONLY while a rear camera is in use (Nothing OS stock Camera
- *   sometimes omits callback events to third-party apps).
- * - Defaults to [RecordingDetectionMode.CAMERA_ACTIVE] so it works reliably on Nothing OS out of
- *   the box, while still offering `Camera + Audio (Video Only)` and `Video + Voice`.
+ * Nothing Phone (3a) / Nothing Camera reliability:
+ * - Tracks **ALL** rear logical camera IDs (`LENS_FACING == LENS_FACING_BACK`) AND physical
+ *   sub-cameras (`onPhysicalCameraUnavailable` / `onPhysicalCameraAvailable`), ignoring front cams.
+ * - Combines `AudioManager.AudioRecordingCallback`, a 500ms `activeRecordingConfigurations` poll
+ *   (while a rear camera is unavailable), AND optional `UsageStatsManager` detection for the stock
+ *   Nothing Camera app (`com.nothing.camera`), which may hide its audio session from third-party apps.
+ * - Exposes live diagnostic StateFlows including the exact last `cameraId` that triggered
+ *   `onCameraUnavailable` / `onPhysicalCameraUnavailable`, active unavailable rear IDs, and mic state.
  * - Passes all 5 Strip B indices (`intArrayOf(31, 32, 33, 34, 35)`) together in a single
- *   `GlyphController.setChannels(indices, brightness)` call on every pulse tick.
- * - Uses `foregroundServiceType="specialUse"` with a persistent low-priority notification so
- *   Android keeps it alive when switching to the Camera app.
+ *   `GlyphController.setChannels(indices, brightness)` call on every pulse tick inside this
+ *   Service's own `SupervisorJob() + Dispatchers.Default` scope.
  */
 class RecordingIndicatorService : Service() {
 
@@ -69,12 +73,22 @@ class RecordingIndicatorService : Service() {
 
     private var cameraManager: CameraManager? = null
     private var audioManager: AudioManager? = null
+    private var usageStatsManager: UsageStatsManager? = null
     private var cameraCallbackRegistered = false
     private var audioCallbackRegistered = false
 
+    private val cameraLock = Any()
     private val backCameraIds = mutableSetOf<String>()
+    private val backPhysicalCameraIds = mutableSetOf<String>()
+    private val frontCameraIds = mutableSetOf<String>()
     private val unavailableBackCameras = mutableSetOf<String>()
+
+    @Volatile
     private var audioRecordingActive = false
+    @Volatile
+    private var nothingCameraForeground = false
+    private var lastForegroundPackage: String? = null
+    private var lastUsageQueryEndMs = 0L
 
     @Volatile
     private var currentEnabled = true
@@ -89,7 +103,7 @@ class RecordingIndicatorService : Service() {
 
     private var blinkJob: Job? = null
     private var monitorJob: Job? = null
-    private var micPollJob: Job? = null
+    private var activeCamPollJob: Job? = null
     private var prefsJob: Job? = null
     @Volatile
     private var didWriteHardware = false
@@ -99,28 +113,84 @@ class RecordingIndicatorService : Service() {
 
     private val cameraAvailabilityCallback = object : CameraManager.AvailabilityCallback() {
         override fun onCameraUnavailable(cameraId: String) {
-            val isBack = isBackCamera(cameraId)
-            synchronized(unavailableBackCameras) {
-                if (isBack) {
+            val facing = classifyCameraFacing(cameraId)
+            _lastUnavailableCameraId.value = cameraId
+            _lastCameraFacing.value = facing.label
+
+            val addedRear = if (facing == CameraFacing.BACK) {
+                synchronized(cameraLock) {
                     unavailableBackCameras.add(cameraId)
+                    publishActiveBackIdsLocked()
+                    true
                 }
+            } else {
+                false
             }
-            if (isBack) {
-                // Start lightweight 500ms mic poll ONLY while the rear camera is in use.
+
+            if (addedRear) {
                 refreshMicStateFromManager()
-                startMicPollWhileCameraInUse()
+                refreshNothingCameraForegroundState()
+                startActiveCameraPoll()
             }
             evaluateState()
         }
 
         override fun onCameraAvailable(cameraId: String) {
-            val anyBackStillInUse = synchronized(unavailableBackCameras) {
+            val anyBackStillInUse = synchronized(cameraLock) {
+                val physicalPrefix = "$cameraId:"
                 unavailableBackCameras.remove(cameraId)
+                unavailableBackCameras.removeAll { it.startsWith(physicalPrefix) }
+                publishActiveBackIdsLocked()
                 unavailableBackCameras.isNotEmpty()
             }
             if (!anyBackStillInUse) {
-                stopMicPoll()
+                stopActiveCameraPoll()
                 refreshMicStateFromManager()
+                refreshNothingCameraForegroundState()
+            }
+            evaluateState()
+        }
+
+        override fun onPhysicalCameraUnavailable(cameraId: String, physicalCameraId: String) {
+            val key = "$cameraId:$physicalCameraId"
+            val parentFacing = classifyCameraFacing(cameraId)
+            val physicalFacing = classifyCameraFacing(physicalCameraId)
+
+            val isFront = parentFacing == CameraFacing.FRONT || physicalFacing == CameraFacing.FRONT
+            val isBack = !isFront && (parentFacing == CameraFacing.BACK || physicalFacing == CameraFacing.BACK ||
+                synchronized(cameraLock) { backPhysicalCameraIds.contains(physicalCameraId) })
+
+            _lastUnavailableCameraId.value = key
+            _lastCameraFacing.value = when {
+                isFront -> "Front (phys)"
+                isBack -> "Back (phys)"
+                else -> "Unknown (phys)"
+            }
+
+            if (isBack) {
+                synchronized(cameraLock) {
+                    backPhysicalCameraIds.add(physicalCameraId)
+                    unavailableBackCameras.add(key)
+                    publishActiveBackIdsLocked()
+                }
+                refreshMicStateFromManager()
+                refreshNothingCameraForegroundState()
+                startActiveCameraPoll()
+            }
+            evaluateState()
+        }
+
+        override fun onPhysicalCameraAvailable(cameraId: String, physicalCameraId: String) {
+            val key = "$cameraId:$physicalCameraId"
+            val anyBackStillInUse = synchronized(cameraLock) {
+                unavailableBackCameras.remove(key)
+                publishActiveBackIdsLocked()
+                unavailableBackCameras.isNotEmpty()
+            }
+            if (!anyBackStillInUse) {
+                stopActiveCameraPoll()
+                refreshMicStateFromManager()
+                refreshNothingCameraForegroundState()
             }
             evaluateState()
         }
@@ -140,6 +210,7 @@ class RecordingIndicatorService : Service() {
         super.onCreate()
         _isServiceRunning.value = true
         _isEnabled.value = true
+        usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
         createNotificationChannel()
         startForegroundSafe(statusSubtitle = "Standing by")
 
@@ -187,11 +258,13 @@ class RecordingIndicatorService : Service() {
         currentEnabled = false
         _isRearCameraOpen.value = false
         _isMicActive.value = false
+        _isNothingCameraActive.value = false
         _isRecordingDetected.value = false
         _isYieldingToPriority.value = false
+        _activeUnavailableBackIds.value = emptySet()
         prefsJob?.cancel()
         monitorJob?.cancel()
-        stopMicPoll()
+        stopActiveCameraPoll()
         stopBlinking(clearHardware = true)
         unregisterDetectionCallbacks()
         serviceScope.cancel()
@@ -251,28 +324,30 @@ class RecordingIndicatorService : Service() {
     }
 
     /**
-     * Lightweight 500ms poll of `activeRecordingConfigurations` active ONLY while a rear camera
-     * is unavailable — works around Nothing OS not always firing `AudioRecordingCallback` for the
-     * stock Camera app.
+     * Lightweight 500ms poll active ONLY while a rear logical or physical camera is unavailable:
+     * 1. Polls `activeRecordingConfigurations` (works around omitted callback events).
+     * 2. Polls `UsageStatsManager` (when granted) to detect `com.nothing.camera` in foreground,
+     *    since the stock Nothing Camera app may hide its audio capture from third-party apps.
      */
-    private fun startMicPollWhileCameraInUse() {
-        if (micPollJob?.isActive == true) return
-        micPollJob = serviceScope.launch {
+    private fun startActiveCameraPoll() {
+        if (activeCamPollJob?.isActive == true) return
+        activeCamPollJob = serviceScope.launch {
             while (isActive) {
-                val backInUse = synchronized(unavailableBackCameras) { unavailableBackCameras.isNotEmpty() }
+                val backInUse = synchronized(cameraLock) { unavailableBackCameras.isNotEmpty() }
                 if (!backInUse) break
-                val changed = refreshMicStateFromManager()
-                if (changed) {
+                val micChanged = refreshMicStateFromManager()
+                val camChanged = refreshNothingCameraForegroundState()
+                if (micChanged || camChanged) {
                     evaluateState()
                 }
-                delay(MIC_POLL_INTERVAL_MS)
+                delay(ACTIVE_POLL_INTERVAL_MS)
             }
         }
     }
 
-    private fun stopMicPoll() {
-        micPollJob?.cancel()
-        micPollJob = null
+    private fun stopActiveCameraPoll() {
+        activeCamPollJob?.cancel()
+        activeCamPollJob = null
     }
 
     private fun refreshMicStateFromManager(): Boolean {
@@ -285,13 +360,65 @@ class RecordingIndicatorService : Service() {
         return changed
     }
 
+    private fun refreshNothingCameraForegroundState(): Boolean {
+        if (!hasUsageAccess(this)) {
+            val changed = nothingCameraForeground
+            nothingCameraForeground = false
+            _isNothingCameraActive.value = false
+            return changed
+        }
+
+        val usm = usageStatsManager ?: return false
+        val now = System.currentTimeMillis()
+        val queryStart = if (lastUsageQueryEndMs in 1L until now) {
+            (lastUsageQueryEndMs - 5_000L).coerceAtLeast(now - 60_000L)
+        } else {
+            now - 120_000L
+        }
+
+        val updatedPkg = runCatching {
+            val events = usm.queryEvents(queryStart, now)
+            val event = UsageEvents.Event()
+            var latestPkg = lastForegroundPackage
+            var latestResumedTime = -1L
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                when (event.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED -> {
+                        if (event.timeStamp >= latestResumedTime && !event.packageName.isNullOrBlank()) {
+                            latestResumedTime = event.timeStamp
+                            latestPkg = event.packageName
+                        }
+                    }
+
+                    UsageEvents.Event.ACTIVITY_PAUSED,
+                    UsageEvents.Event.ACTIVITY_STOPPED -> {
+                        if (event.packageName == latestPkg && event.timeStamp >= latestResumedTime) {
+                            latestPkg = null
+                        }
+                    }
+                }
+            }
+            latestPkg
+        }.getOrDefault(lastForegroundPackage)
+
+        lastUsageQueryEndMs = now
+        lastForegroundPackage = updatedPkg
+        val isNothingCam = updatedPkg == NOTHING_CAMERA_PACKAGE
+        val changed = isNothingCam != nothingCameraForeground
+        nothingCameraForeground = isNothingCam
+        _isNothingCameraActive.value = isNothingCam
+        return changed
+    }
+
     private fun evaluateState() {
-        val backInUse = synchronized(unavailableBackCameras) { unavailableBackCameras.isNotEmpty() }
+        val backInUse = synchronized(cameraLock) { unavailableBackCameras.isNotEmpty() }
         _isRearCameraOpen.value = backInUse
         _isMicActive.value = audioRecordingActive
+        _isNothingCameraActive.value = nothingCameraForeground
 
         val detected = currentEnabled && when (currentMode) {
-            RecordingDetectionMode.VIDEO_ONLY -> backInUse && audioRecordingActive
+            RecordingDetectionMode.VIDEO_ONLY -> backInUse && (audioRecordingActive || nothingCameraForeground)
             RecordingDetectionMode.CAMERA_ACTIVE -> backInUse
             RecordingDetectionMode.VIDEO_AND_VOICE -> audioRecordingActive
         }
@@ -409,18 +536,43 @@ class RecordingIndicatorService : Service() {
             val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager
             cameraManager = cm
             if (cm != null) {
-                backCameraIds.clear()
-                runCatching {
-                    cm.cameraIdList.forEach { id ->
-                        val facing = cm.getCameraCharacteristics(id)
-                            .get(CameraCharacteristics.LENS_FACING)
-                        if (facing == CameraCharacteristics.LENS_FACING_BACK) {
-                            backCameraIds.add(id)
+                synchronized(cameraLock) {
+                    backCameraIds.clear()
+                    backPhysicalCameraIds.clear()
+                    frontCameraIds.clear()
+                    unavailableBackCameras.clear()
+
+                    runCatching {
+                        cm.cameraIdList.forEach { logicalId ->
+                            val chars = runCatching { cm.getCameraCharacteristics(logicalId) }.getOrNull()
+                            val facing = chars?.get(CameraCharacteristics.LENS_FACING)
+                            when (facing) {
+                                CameraCharacteristics.LENS_FACING_BACK -> {
+                                    backCameraIds.add(logicalId)
+                                    chars.physicalCameraIds.forEach { physId ->
+                                        val physFacing = runCatching {
+                                            cm.getCameraCharacteristics(physId).get(CameraCharacteristics.LENS_FACING)
+                                        }.getOrNull()
+                                        if (physFacing == CameraCharacteristics.LENS_FACING_FRONT) {
+                                            frontCameraIds.add(physId)
+                                        } else {
+                                            backPhysicalCameraIds.add(physId)
+                                        }
+                                    }
+                                }
+
+                                CameraCharacteristics.LENS_FACING_FRONT -> {
+                                    frontCameraIds.add(logicalId)
+                                    chars.physicalCameraIds.forEach { physId -> frontCameraIds.add(physId) }
+                                }
+                            }
                         }
                     }
+                    publishActiveBackIdsLocked()
                 }
                 cm.registerAvailabilityCallback(cameraAvailabilityCallback, mainHandler)
                 cameraCallbackRegistered = true
+                Log.i(TAG, "Registered CameraManager callback. Back logical=$backCameraIds, physical=$backPhysicalCameraIds, front=$frontCameraIds")
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to register CameraManager.AvailabilityCallback", t)
@@ -460,25 +612,57 @@ class RecordingIndicatorService : Service() {
                 audioCallbackRegistered = false
             }
         }
-        synchronized(unavailableBackCameras) {
+        synchronized(cameraLock) {
             unavailableBackCameras.clear()
+            publishActiveBackIdsLocked()
         }
         audioRecordingActive = false
+        nothingCameraForeground = false
         _isRearCameraOpen.value = false
         _isMicActive.value = false
+        _isNothingCameraActive.value = false
     }
 
-    private fun isBackCamera(cameraId: String): Boolean {
-        if (backCameraIds.contains(cameraId)) return true
+    private fun publishActiveBackIdsLocked() {
+        _activeUnavailableBackIds.value = unavailableBackCameras.toSet()
+    }
+
+    private fun classifyCameraFacing(cameraId: String): CameraFacing {
+        synchronized(cameraLock) {
+            if (backCameraIds.contains(cameraId) || backPhysicalCameraIds.contains(cameraId)) {
+                return CameraFacing.BACK
+            }
+            if (frontCameraIds.contains(cameraId)) {
+                return CameraFacing.FRONT
+            }
+        }
         return try {
             val facing = cameraManager?.getCameraCharacteristics(cameraId)
                 ?.get(CameraCharacteristics.LENS_FACING)
-            val isBack = facing == CameraCharacteristics.LENS_FACING_BACK
-            if (isBack) backCameraIds.add(cameraId)
-            isBack
+            when (facing) {
+                CameraCharacteristics.LENS_FACING_BACK -> {
+                    synchronized(cameraLock) { backCameraIds.add(cameraId) }
+                    CameraFacing.BACK
+                }
+
+                CameraCharacteristics.LENS_FACING_FRONT -> {
+                    synchronized(cameraLock) { frontCameraIds.add(cameraId) }
+                    CameraFacing.FRONT
+                }
+
+                CameraCharacteristics.LENS_FACING_EXTERNAL -> CameraFacing.EXTERNAL
+                else -> CameraFacing.UNKNOWN
+            }
         } catch (_: Throwable) {
-            false
+            CameraFacing.UNKNOWN
         }
+    }
+
+    private enum class CameraFacing(val label: String) {
+        BACK("Back"),
+        FRONT("Front"),
+        EXTERNAL("External"),
+        UNKNOWN("Unknown")
     }
 
     private fun createNotificationChannel() {
@@ -575,7 +759,8 @@ class RecordingIndicatorService : Service() {
         private const val TAG = "RecordingIndicatorSvc"
         private const val CHANNEL_ID = "recording_indicator_channel"
         private const val NOTIFICATION_ID = 3407
-        private const val MIC_POLL_INTERVAL_MS = 500L
+        private const val ACTIVE_POLL_INTERVAL_MS = 500L
+        const val NOTHING_CAMERA_PACKAGE = "com.nothing.camera"
         const val ACTION_STOP = "com.glyphstudio.app.action.STOP_REC_INDICATOR"
 
         val FULL_B_INDICES = intArrayOf(31, 32, 33, 34, 35)
@@ -592,6 +777,9 @@ class RecordingIndicatorService : Service() {
         private val _isMicActive = MutableStateFlow(false)
         val isMicActive: StateFlow<Boolean> = _isMicActive.asStateFlow()
 
+        private val _isNothingCameraActive = MutableStateFlow(false)
+        val isNothingCameraActive: StateFlow<Boolean> = _isNothingCameraActive.asStateFlow()
+
         private val _isRecordingDetected = MutableStateFlow(false)
         val isRecordingDetected: StateFlow<Boolean> = _isRecordingDetected.asStateFlow()
 
@@ -600,6 +788,15 @@ class RecordingIndicatorService : Service() {
 
         private val _isYieldingToPriority = MutableStateFlow(false)
         val isYieldingToPriority: StateFlow<Boolean> = _isYieldingToPriority.asStateFlow()
+
+        private val _lastUnavailableCameraId = MutableStateFlow<String?>(null)
+        val lastUnavailableCameraId: StateFlow<String?> = _lastUnavailableCameraId.asStateFlow()
+
+        private val _lastCameraFacing = MutableStateFlow("None")
+        val lastCameraFacing: StateFlow<String> = _lastCameraFacing.asStateFlow()
+
+        private val _activeUnavailableBackIds = MutableStateFlow<Set<String>>(emptySet())
+        val activeUnavailableBackIds: StateFlow<Set<String>> = _activeUnavailableBackIds.asStateFlow()
 
         fun hasNotificationPermission(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -610,6 +807,19 @@ class RecordingIndicatorService : Service() {
             } else {
                 true
             }
+        }
+
+        fun hasUsageAccess(context: Context): Boolean {
+            return runCatching {
+                val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+                    ?: return@runCatching false
+                val mode = appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    context.packageName
+                )
+                mode == AppOpsManager.MODE_ALLOWED
+            }.getOrDefault(false)
         }
 
         fun start(context: Context): Boolean {
