@@ -31,9 +31,9 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Hardware-accurate rear-view 36-segment Glyph LED tube renderer for Nothing Phone (3a) / (3a) Pro.
+ * Hardware-accurate rear-view 36-segment Glyph LED tube renderer for Nothing Phone (3a).
  *
- * Matches Nothing's official 3-arc layout around the circular camera visor:
+ * Matches Nothing's official 3-arc layout around the horizontal triple-camera pill bar:
  * - Arc C (`C1–C20`, indices  0..19): top-left arc
  * - Arc A (`A1–A11`, indices 20..30): right arc
  * - Strip B (`B1–B5`, indices 31..35): bottom-left arc
@@ -163,7 +163,7 @@ fun GlyphRingCanvas(
             drawArcGuideTrack(center, ringRadius + tubeStroke * 0.92f, GlyphMapping.ARC_B_START_DEG, GlyphMapping.ARC_B_SWEEP_DEG)
         }
 
-        // Iconic circular Phone (3a) / (3a) Pro camera visor silhouette
+        // Iconic Nothing Phone (3a) horizontal triple-lens camera bar silhouette
         if (showCameraModule) {
             drawPhone3aCameraIsland(center = center, ringRadius = ringRadius, isMini = isMini)
         }
@@ -328,84 +328,92 @@ private fun DrawScope.drawArcGuideTrack(
 }
 
 /**
- * Draws the unmistakable circular camera visor of the Nothing Phone (3a) / (3a) Pro
- * (concentric dark bezel, upper-left ultrawide, lower-left main, top flash, right periscope cutout).
+ * Draws the standard Nothing Phone (3a) rear camera island:
+ * a horizontal pill-shaped bar housing 3 circular lenses in a single row,
+ * with the LED flash positioned above the bar (no 3a Pro circular periscope module).
  */
 private fun DrawScope.drawPhone3aCameraIsland(
     center: Offset,
     ringRadius: Float,
     isMini: Boolean
 ) {
-    val visorR = ringRadius * 0.80f
+    val housingR = ringRadius * 0.80f
+    // Subtle translucent coil backing circle inside the 3 Glyph strips
     drawCircle(
-        color = Color(0xFF090909),
-        radius = visorR,
+        color = Color(0xFF070707),
+        radius = housingR,
         center = center
     )
     if (!isMini) {
         drawCircle(
-            color = Color(0xFF1D1D1D),
-            radius = visorR,
+            color = Color(0xFF171717),
+            radius = housingR,
             center = center,
-            style = Stroke(width = 1.4f)
+            style = Stroke(width = 1f)
         )
-        drawCircle(
-            color = Color(0xFF141414),
-            radius = visorR * 0.88f,
-            center = center,
+    }
+
+    // Horizontal stadium / pill camera bar
+    val barW = ringRadius * 1.38f
+    val barH = ringRadius * 0.48f
+    val barCenterY = center.y + ringRadius * 0.04f
+    val barTopLeft = Offset(center.x - barW * 0.5f, barCenterY - barH * 0.5f)
+    val barCorner = CornerRadius(barH * 0.5f, barH * 0.5f)
+
+    // Subtle LED flash positioned above the horizontal camera bar
+    if (!isMini) {
+        val flashCenter = Offset(center.x, barCenterY - barH * 0.96f)
+        val flashR = ringRadius * 0.095f
+        drawCircle(color = Color(0xFF050505), radius = flashR, center = flashCenter)
+        drawCircle(color = Color(0xFF282828), radius = flashR, center = flashCenter, style = Stroke(width = 1.1f))
+        drawCircle(color = Color(0xFF2B2922), radius = flashR * 0.48f, center = flashCenter)
+    }
+
+    // Pill bar shell
+    drawRoundRect(
+        color = Color(0xFF0E0E0E),
+        topLeft = barTopLeft,
+        size = Size(barW, barH),
+        cornerRadius = barCorner
+    )
+    if (!isMini) {
+        drawRoundRect(
+            color = Color(0xFF2A2A2A),
+            topLeft = barTopLeft,
+            size = Size(barW, barH),
+            cornerRadius = barCorner,
+            style = Stroke(width = 1.3f)
+        )
+        val inset = barH * 0.09f
+        drawRoundRect(
+            color = Color(0xFF181818),
+            topLeft = Offset(barTopLeft.x + inset, barTopLeft.y + inset),
+            size = Size(barW - inset * 2f, barH - inset * 2f),
+            cornerRadius = CornerRadius((barH - inset * 2f) * 0.5f, (barH - inset * 2f) * 0.5f),
             style = Stroke(width = 0.8f)
         )
     }
 
-    // Flash dot (top slightly left of center)
-    if (!isMini) {
-        val flashCenter = Offset(center.x + visorR * 0.02f, center.y - visorR * 0.56f)
-        drawCircle(color = Color(0xFF050505), radius = visorR * 0.14f, center = flashCenter)
-        drawCircle(color = Color(0xFF282828), radius = visorR * 0.14f, center = flashCenter, style = Stroke(width = 1.1f))
-        drawCircle(color = Color(0xFF23221D), radius = visorR * 0.065f, center = flashCenter)
-    }
-
-    // Ultrawide lens (upper-left)
-    val ultraCenter = Offset(center.x - visorR * 0.38f, center.y - visorR * 0.30f)
-    drawLens(ultraCenter, visorR * 0.145f, isMini)
-
-    // Main lens (lower-left)
-    val mainCenter = Offset(center.x - visorR * 0.34f, center.y + visorR * 0.14f)
-    drawLens(mainCenter, visorR * 0.19f, isMini)
-
-    // Periscope telephoto pill module (center-right)
-    val pillW = visorR * 0.72f
-    val pillH = visorR * 0.42f
-    val pillTL = Offset(center.x - visorR * 0.02f, center.y - pillH * 0.25f)
-    drawRoundRect(
-        color = Color(0xFF0D0D0D),
-        topLeft = pillTL,
-        size = Size(pillW, pillH),
-        cornerRadius = CornerRadius(pillH * 0.22f, pillH * 0.22f)
-    )
-    if (!isMini) {
-        drawRoundRect(
-            color = Color(0xFF222222),
-            topLeft = pillTL,
-            size = Size(pillW, pillH),
-            cornerRadius = CornerRadius(pillH * 0.22f, pillH * 0.22f),
-            style = Stroke(width = 1.1f)
-        )
-    }
-    val teleCenter = Offset(pillTL.x + pillW * 0.34f, pillTL.y + pillH * 0.5f)
-    drawRoundRect(
-        color = Color(0xFF050505),
-        topLeft = Offset(teleCenter.x - pillH * 0.22f, teleCenter.y - pillH * 0.26f),
-        size = Size(pillH * 0.44f, pillH * 0.52f),
-        cornerRadius = CornerRadius(4f, 4f)
-    )
+    // Three circular lenses aligned horizontally in a single row (left: telephoto, center: main, right: ultrawide)
+    val lensOffsetX = barW * 0.305f
+    drawLens(Offset(center.x - lensOffsetX, barCenterY), barH * 0.30f, isMini)
+    drawLens(Offset(center.x, barCenterY), barH * 0.34f, isMini)
+    drawLens(Offset(center.x + lensOffsetX, barCenterY), barH * 0.28f, isMini)
 }
 
 private fun DrawScope.drawLens(center: Offset, radius: Float, isMini: Boolean) {
-    drawCircle(color = Color(0xFF040404), radius = radius, center = center)
+    drawCircle(color = Color(0xFF030303), radius = radius, center = center)
     if (!isMini) {
-        drawCircle(color = Color(0xFF232323), radius = radius, center = center, style = Stroke(width = 1.2f))
-        drawCircle(color = Color(0xFF141414), radius = radius * 0.46f, center = center)
+        drawCircle(color = Color(0xFF282828), radius = radius, center = center, style = Stroke(width = 1.2f))
+        drawCircle(color = Color(0xFF161616), radius = radius * 0.62f, center = center, style = Stroke(width = 0.9f))
+        drawCircle(color = Color(0xFF101318), radius = radius * 0.38f, center = center)
+        drawCircle(
+            color = Color(0xFF333944),
+            radius = radius * 0.13f,
+            center = Offset(center.x - radius * 0.16f, center.y - radius * 0.16f)
+        )
+    } else {
+        drawCircle(color = Color(0xFF222222), radius = radius, center = center, style = Stroke(width = 0.8f))
     }
 }
 

@@ -6,7 +6,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Zones on the Nothing Phone (3a) / (3a) Pro Glyph Interface (36 channels).
+ * Zones on the Nothing Phone (3a) Glyph Interface (36 channels).
  */
 enum class GlyphArc(val shortLabel: String, val displayName: String, val range: IntRange) {
     C("C", "Arc C (Top-Left)", GlyphMapping.C_RANGE),
@@ -30,7 +30,7 @@ data class GlyphSegmentSpec(
 }
 
 /**
- * Exact 36-channel mapping and rear-view angular geometry for Nothing Phone (3a) / (3a) Pro (model 24111).
+ * Exact 36-channel mapping and rear-view angular geometry for Nothing Phone (3a) (model 24111).
  *
  * Official Nothing Glyph Developer Kit mapping (`Glyph.Code_24111`) and rear diagram:
  * - Arc C (`C1–C20`, indices  0..19): upper-left curved arc, `C1` bottom-left → `C20` top-right
@@ -48,7 +48,7 @@ object GlyphMapping {
     val B_RANGE: IntRange = Glyph.Code_24111.B_1..Glyph.Code_24111.B_5  // 31..35
 
     /**
-     * Rear-view physical arc spans around the circular Phone (3a) camera visor,
+     * Rear-view physical arc spans around the Nothing Phone (3a) horizontal triple-camera bar,
      * matching Nothing's official hardware diagram while giving generous segment spacing:
      *   C (190° → 250°, 60° sweep)  | top gap    | A (332° → 34°, 62° sweep)
      *   | bottom gap (34° → 120°)   | B (120° → 156°, 36° sweep) | left gap (156° → 190°)

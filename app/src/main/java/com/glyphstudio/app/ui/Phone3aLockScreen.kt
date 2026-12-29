@@ -77,7 +77,7 @@ fun Phone3aLockScreen(onRecheck: () -> Unit) {
             }
 
             Text(
-                text = "This build maps directly to the 36-channel Phone (3a) / (3a) Pro Glyph interface (24111).",
+                text = "This build maps directly to the 36-channel Nothing Phone (3a) Glyph interface (24111).",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
                 textAlign = TextAlign.Center

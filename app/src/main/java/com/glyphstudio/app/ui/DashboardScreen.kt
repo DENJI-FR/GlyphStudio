@@ -161,16 +161,42 @@ fun DashboardScreen(app: GlyphStudioApp) {
             }
         }
 
-        // Quiet diagnostic note only when service needs ADB debug enabled
+        // Quiet diagnostic note + Reconnect action when service is disconnected or needs ADB debug enabled
         if (connectionState is GlyphConnectionState.Simulator) {
             val sim = connectionState as GlyphConnectionState.Simulator
             item {
-                Text(
-                    text = lastError ?: sim.reason,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = lastError ?: sim.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    )
+                    Text(
+                        text = "Reconnect",
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        color = GlyphWhite,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SurfaceElevated)
+                            .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp))
+                            .clickable {
+                                app.glyphController.reconnect()
+                                Toast.makeText(context, "Reconnecting Glyph service…", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 

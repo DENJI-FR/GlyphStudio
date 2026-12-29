@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Bind shared Glyph session only on Nothing Phone (3a) / (3a) Pro hardware.
+        // Bind shared Glyph session only on Nothing Phone (3a) hardware.
         if (studioApp.glyphController.isHardwarePhone3a) {
             studioApp.glyphController.init()
         }
