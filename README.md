@@ -1,7 +1,8 @@
 # GlyphStudio Prebuilt APKs
 
 Direct downloads (`minSdk 34`, `targetSdk 35`, R8-minified, debug-signed with the same keystore so upgrades install in place):
-- **Latest:** `GlyphStudio-v1.6.2.apk` (3.9 MB — Fix Recording Indicator background Glyph keep-alive, Nothing OS 500ms mic poll while camera in use, `Camera Active Only` default, single-call `setChannels(intArrayOf(31..35), level)` Strip B blink, and live debug readout)
+- **Latest:** `GlyphStudio-v1.6.3.apk` (3.9 MB — Keep Strip B Recording Indicator blinking behind Nothing Camera: `Dispatchers.Default` Service scope, `GlyphController.ensureSessionOpen()` reconnect + `protectBackgroundOutputPredicate`, `ToysScreen` `DisposableEffect` guard, and separated background session keep-alive vs. foreground media stop)
+- Previous: `GlyphStudio-v1.6.2.apk` (3.9 MB — Fix Recording Indicator background Glyph keep-alive, Nothing OS 500ms mic poll, `Camera Active Only` default, single-call Strip B blink, and live debug readout)
 - Previous: `GlyphStudio-v1.6.1.apk` (3.9 MB — Recording Indicator Light defaults to Full Strip B `31..35`)
 - Previous: `GlyphStudio-v1.6.0.apk` (3.9 MB — Strip B Recording Indicator Light tally blink, QR Drop, Flexes, Lie Detector & Air-Drum, JarvisAgent bridge)
 - Previous: `GlyphStudio-v1.4.0.apk` (3.7 MB — Glyph Toys deck & `Glyph3A` Quick Settings Tile cycle mode)
