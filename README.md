@@ -1,8 +1,9 @@
 # GlyphStudio Prebuilt APKs
 
 Direct downloads (`minSdk 34`, `targetSdk 35`, R8-minified, debug-signed with the same keystore so upgrades install in place):
-- **Latest:** `GlyphStudio-v1.6.3.apk` (3.9 MB — Keep Strip B Recording Indicator blinking behind Nothing Camera: `Dispatchers.Default` Service scope, `GlyphController.ensureSessionOpen()` reconnect + `protectBackgroundOutputPredicate`, `ToysScreen` `DisposableEffect` guard, and separated background session keep-alive vs. foreground media stop)
-- Previous: `GlyphStudio-v1.6.2.apk` (3.9 MB — Fix Recording Indicator background Glyph keep-alive, Nothing OS 500ms mic poll, `Camera Active Only` default, single-call Strip B blink, and live debug readout)
+- **Latest:** `GlyphStudio-v1.6.4.apk` (4.0 MB — Recording Indicator tracks all rear logical & physical sub-cameras, recognizes `com.nothing.camera` via optional Usage Access in `Camera + Audio` mode, and displays exact `Last Cam ID` / `Active Back IDs` / `Mic Active: true|false` diagnostics)
+- Previous: `GlyphStudio-v1.6.3.apk` (3.9 MB — Keep Strip B Recording Indicator blinking behind Nothing Camera)
+- Previous: `GlyphStudio-v1.6.2.apk` (3.9 MB — Background Glyph keep-alive, Nothing OS 500ms mic poll, `Camera Active Only` default, single-call Strip B blink)
 - Previous: `GlyphStudio-v1.6.1.apk` (3.9 MB — Recording Indicator Light defaults to Full Strip B `31..35`)
 - Previous: `GlyphStudio-v1.6.0.apk` (3.9 MB — Strip B Recording Indicator Light tally blink, QR Drop, Flexes, Lie Detector & Air-Drum, JarvisAgent bridge)
 - Previous: `GlyphStudio-v1.4.0.apk` (3.7 MB — Glyph Toys deck & `Glyph3A` Quick Settings Tile cycle mode)
