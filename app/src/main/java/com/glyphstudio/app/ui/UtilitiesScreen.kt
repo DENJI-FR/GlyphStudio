@@ -70,6 +70,7 @@ import com.glyphstudio.app.data.RecordingBlinkStyle
 import com.glyphstudio.app.data.RecordingDetectionMode
 import com.glyphstudio.app.data.RecordingIndicatorDefaults
 import com.glyphstudio.app.data.VipGlyphRule
+import com.glyphstudio.app.service.CameraWatcherAccessibilityService
 import com.glyphstudio.app.service.GlyphNotificationListenerService
 import com.glyphstudio.app.service.GlyphQuickTileService
 import com.glyphstudio.app.service.RecordingIndicatorService
@@ -161,10 +162,16 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
     val recNothingCamActive by RecordingIndicatorService.isNothingCameraActive.collectAsState()
     val recLastCameraEvent by RecordingIndicatorService.lastCameraEvent.collectAsState()
     val recActiveCamIds by RecordingIndicatorService.activeCamIds.collectAsState()
+    val recFgPkg by RecordingIndicatorService.fgPkg.collectAsState()
+    val watcherConnected by CameraWatcherAccessibilityService.isServiceConnected.collectAsState()
+    val watcherFgPkg by CameraWatcherAccessibilityService.foregroundPackage.collectAsState()
     val recBlinking by RecordingIndicatorService.isBlinking.collectAsState()
     val recYielding by RecordingIndicatorService.isYieldingToPriority.collectAsState()
     val recPreviewRunning by app.isIndicatorPreviewRunning.collectAsState()
     var usageAccessGranted by remember { mutableStateOf(RecordingIndicatorService.hasUsageAccess(context)) }
+    var cameraWatcherEnabled by remember {
+        mutableStateOf(CameraWatcherAccessibilityService.isEnabledInSettings(context))
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -194,12 +201,13 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
         app.flexEngine.startRadar()
     }
 
-    // Refresh Notification Access & Usage Access grant states on returning from Settings.
+    // Refresh Notification Access, Usage Access & Accessibility watcher states on returning from Settings.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notifAccessGranted = GlyphNotificationListenerService.isAccessGranted(context)
                 usageAccessGranted = RecordingIndicatorService.hasUsageAccess(context)
+                cameraWatcherEnabled = CameraWatcherAccessibilityService.isEnabledInSettings(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -351,6 +359,19 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                     color = if (recBlinking || recPreviewRunning) NothingRed else TextMuted
                                 )
                             }
+                            val displayFgPkg = if (watcherConnected && watcherFgPkg != "NONE") watcherFgPkg else recFgPkg
+                            Text(
+                                text = "fgPkg: $displayFgPkg",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = if (displayFgPkg == CameraWatcherAccessibilityService.STOCK_CAMERA_PACKAGE) {
+                                    NothingRed
+                                } else if (displayFgPkg != "NONE") {
+                                    TextPrimary
+                                } else {
+                                    TextMuted
+                                }
+                            )
                             Text(
                                 text = "lastCameraEvent: $recLastCameraEvent",
                                 fontFamily = FontFamily.Monospace,
@@ -370,30 +391,57 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                                     fontSize = 10.sp,
                                     color = if (recActiveCamIds.isNotEmpty()) TextPrimary else TextMuted
                                 )
-                                if (usageAccessGranted) {
+                                if (watcherConnected || usageAccessGranted) {
                                     Text(
                                         text = "Nothing Cam: ${if (recNothingCamActive) "Yes" else "No"}",
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 10.sp,
-                                        color = if (recNothingCamActive) TextPrimary else TextMuted
+                                        color = if (recNothingCamActive) NothingRed else TextMuted
                                     )
                                 }
                             }
                         }
                     }
 
-                    if ((recMode == RecordingDetectionMode.VIDEO_ONLY || recMode == RecordingDetectionMode.CAMERA_ACTIVE) && !usageAccessGranted) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        StudioActionButton(
-                            label = "Enable Usage Access (Nothing Camera Fallback)",
-                            onClick = {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val watcherActive = watcherConnected || cameraWatcherEnabled
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SurfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (watcherActive) ConnectedGreen.copy(alpha = 0.55f) else HairlineBorder,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
                                 runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                 }.onFailure {
-                                    Toast.makeText(context, "Open Settings → Usage access → GlyphStudio", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(
+                                        context,
+                                        "Open Settings → Accessibility → Glyph3A Stock Camera Watcher",
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Stock Camera Watcher",
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = if (watcherActive) "Enabled" else "Tap to Enable",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = if (watcherActive) ConnectedGreen else NothingRed
                         )
                     }
 

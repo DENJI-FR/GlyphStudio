@@ -105,6 +105,7 @@ class RecordingIndicatorService : Service() {
     private var monitorJob: Job? = null
     private var activeCamPollJob: Job? = null
     private var prefsJob: Job? = null
+    private var stockCamJob: Job? = null
     @Volatile
     private var didWriteHardware = false
 
@@ -138,7 +139,7 @@ class RecordingIndicatorService : Service() {
                 publishActiveCamIdsLocked()
                 unavailableCameraIds.isNotEmpty()
             }
-            if (!anyStillInUse) {
+            if (!anyStillInUse && !CameraWatcherAccessibilityService.isStockCameraOpen.value && !nothingCameraForeground) {
                 stopActiveCameraPoll()
                 refreshMicStateFromManager()
             }
@@ -171,7 +172,7 @@ class RecordingIndicatorService : Service() {
                 publishActiveCamIdsLocked()
                 unavailableCameraIds.isNotEmpty()
             }
-            if (!anyStillInUse) {
+            if (!anyStillInUse && !CameraWatcherAccessibilityService.isStockCameraOpen.value && !nothingCameraForeground) {
                 stopActiveCameraPoll()
                 refreshMicStateFromManager()
             }
@@ -208,6 +209,7 @@ class RecordingIndicatorService : Service() {
         app.glyphController.ensureSessionOpen()
         registerDetectionCallbacks()
         observeSettings()
+        observeStockCameraWatcher()
         startPriorityWatcher()
     }
 
@@ -245,6 +247,7 @@ class RecordingIndicatorService : Service() {
         _isRecordingDetected.value = false
         _isYieldingToPriority.value = false
         prefsJob?.cancel()
+        stockCamJob?.cancel()
         monitorJob?.cancel()
         stopActiveCameraPoll()
         stopBlinking(clearHardware = true)
@@ -292,9 +295,26 @@ class RecordingIndicatorService : Service() {
     }
 
     /**
+     * Reacts immediately whenever [CameraWatcherAccessibilityService] sees `com.nothing.camera`
+     * enter or leave the foreground (zero polling delay).
+     */
+    private fun observeStockCameraWatcher() {
+        stockCamJob?.cancel()
+        stockCamJob = serviceScope.launch {
+            CameraWatcherAccessibilityService.isStockCameraOpen.collectLatest { isOpen ->
+                if (isOpen) {
+                    refreshMicStateFromManager()
+                    startActiveCameraPoll()
+                }
+                evaluateState()
+            }
+        }
+    }
+
+    /**
      * Lightweight watcher loop running while the service is armed:
-     * 1. Checks `UsageStatsManager` (when granted) for `com.nothing.camera` even if Nothing OS
-     *    completely suppresses `CameraManager.AvailabilityCallback` for the stock camera app.
+     * 1. Checks `UsageStatsManager` (when granted) as a secondary fallback alongside
+     *    [CameraWatcherAccessibilityService].
      * 2. Ensures the indicator yields instantly to Torch / Visualizer / Composer / Toys, and
      *    resumes once they finish.
      */
@@ -302,7 +322,9 @@ class RecordingIndicatorService : Service() {
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
             while (isActive) {
-                refreshNothingCameraForegroundState()
+                if (!CameraWatcherAccessibilityService.isServiceConnected.value) {
+                    refreshNothingCameraForegroundState()
+                }
                 evaluateState()
                 delay(WATCHER_INTERVAL_MS)
             }
@@ -310,14 +332,16 @@ class RecordingIndicatorService : Service() {
     }
 
     /**
-     * Lightweight 500ms mic poll active while any non-front camera ID is unavailable.
+     * Lightweight 500ms mic poll active while any third-party camera OR the stock Nothing Camera
+     * app is open.
      */
     private fun startActiveCameraPoll() {
         if (activeCamPollJob?.isActive == true) return
         activeCamPollJob = serviceScope.launch {
             while (isActive) {
-                val anyCamInUse = synchronized(cameraLock) { unavailableCameraIds.isNotEmpty() }
-                if (!anyCamInUse) break
+                val thirdPartyActive = synchronized(cameraLock) { unavailableCameraIds.isNotEmpty() }
+                val stockCamActive = CameraWatcherAccessibilityService.isStockCameraOpen.value || nothingCameraForeground
+                if (!thirdPartyActive && !stockCamActive) break
                 val micChanged = refreshMicStateFromManager()
                 if (micChanged) {
                     evaluateState()
@@ -346,7 +370,6 @@ class RecordingIndicatorService : Service() {
         if (!hasUsageAccess(this)) {
             val changed = nothingCameraForeground
             nothingCameraForeground = false
-            _isNothingCameraActive.value = false
             return changed
         }
 
@@ -390,20 +413,29 @@ class RecordingIndicatorService : Service() {
         val isNothingCam = updatedPkg == NOTHING_CAMERA_PACKAGE
         val changed = isNothingCam != nothingCameraForeground
         nothingCameraForeground = isNothingCam
-        _isNothingCameraActive.value = isNothingCam
         return changed
     }
 
     private fun evaluateState() {
-        val camInUse = synchronized(cameraLock) { unavailableCameraIds.isNotEmpty() }
-        val camOrStockOpen = camInUse || nothingCameraForeground
-        _isRearCameraOpen.value = camOrStockOpen
+        val thirdPartyCamActive = synchronized(cameraLock) { unavailableCameraIds.isNotEmpty() }
+        val stockCamFromA11y = CameraWatcherAccessibilityService.isStockCameraOpen.value
+        val stockCamActive = stockCamFromA11y || nothingCameraForeground
+        val anyCameraActive = thirdPartyCamActive || stockCamActive
+
+        _isRearCameraOpen.value = anyCameraActive
         _isMicActive.value = audioRecordingActive
-        _isNothingCameraActive.value = nothingCameraForeground
+        _isNothingCameraActive.value = stockCamActive
+
+        val resolvedFgPkg = if (CameraWatcherAccessibilityService.isServiceConnected.value) {
+            CameraWatcherAccessibilityService.foregroundPackage.value
+        } else {
+            lastForegroundPackage ?: CameraWatcherAccessibilityService.foregroundPackage.value
+        }
+        _fgPkg.value = resolvedFgPkg
 
         val detected = currentEnabled && when (currentMode) {
-            RecordingDetectionMode.VIDEO_ONLY -> (camInUse && audioRecordingActive) || nothingCameraForeground
-            RecordingDetectionMode.CAMERA_ACTIVE -> camOrStockOpen
+            RecordingDetectionMode.VIDEO_ONLY -> anyCameraActive && audioRecordingActive
+            RecordingDetectionMode.CAMERA_ACTIVE -> anyCameraActive
             RecordingDetectionMode.VIDEO_AND_VOICE -> audioRecordingActive
         }
         _isRecordingDetected.value = detected
@@ -738,6 +770,9 @@ class RecordingIndicatorService : Service() {
 
         private val _activeCamIds = MutableStateFlow<Set<String>>(emptySet())
         val activeCamIds: StateFlow<Set<String>> = _activeCamIds.asStateFlow()
+
+        private val _fgPkg = MutableStateFlow("NONE")
+        val fgPkg: StateFlow<String> = _fgPkg.asStateFlow()
 
         fun hasNotificationPermission(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

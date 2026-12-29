@@ -7,4 +7,6 @@
     <string name="notif_listener_label">Glyph3A System Gauges</string>
     <string name="rec_indicator_channel_name">Recording Indicator</string>
     <string name="rec_indicator_notif_title">Glyph Tally Standby</string>
+    <string name="camera_watcher_label">Glyph3A Stock Camera Watcher</string>
+    <string name="camera_watcher_description">Detects when the stock Nothing Camera app is open to blink the rear Strip B Recording Indicator. Reads no screen content.</string>
 </resources>

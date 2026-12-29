@@ -107,6 +107,20 @@
                 android:value="Monitors camera and audio recording availability to blink a rear Strip B Glyph tally LED while recording." />
         </service>
 
+        <!-- Ultra-lightweight Accessibility fallback detecting com.nothing.camera foreground state -->
+        <service
+            android:name=".service.CameraWatcherAccessibilityService"
+            android:exported="false"
+            android:label="@string/camera_watcher_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/camera_watcher_config" />
+        </service>
+
         <!-- Local JarvisAgent Telemetry Bridge Receiver -->
         <receiver
             android:name=".receiver.JarvisGlyphBridgeReceiver"
