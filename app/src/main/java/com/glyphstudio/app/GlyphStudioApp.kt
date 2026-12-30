@@ -16,6 +16,7 @@ import com.glyphstudio.app.engine.UtilityEngine
 import com.glyphstudio.app.glyph.GlyphController
 import com.glyphstudio.app.service.GlyphQuickTileService
 import com.glyphstudio.app.service.RecordingIndicatorService
+import com.glyphstudio.app.service.ShakeGlyphService
 import com.glyphstudio.app.toys.GlyphToysEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -131,6 +132,12 @@ class GlyphStudioApp : Application() {
             ) {
                 RecordingIndicatorService.start(this@GlyphStudioApp)
             }
+            if (animationStore.shakeToGlyphEnabledFlow.first() &&
+                glyphController.isHardwarePhone3a &&
+                ShakeGlyphService.hasNotificationPermission(this@GlyphStudioApp)
+            ) {
+                ShakeGlyphService.start(this@GlyphStudioApp)
+            }
         }
     }
 
@@ -143,7 +150,7 @@ class GlyphStudioApp : Application() {
 
     /**
      * Priority guard for [RecordingIndicatorService]: returns `true` whenever Torch, Visualizer,
-     * Composer, Toys, Animations, Quick Tile, or any foreground effect owns the Glyph LEDs so the
+     * Composer, Toys, Animations, Quick Tile, Shake, or any foreground effect owns the Glyph LEDs so the
      * background tally light never interrupts or overwrites an active session.
      */
     fun isPrioritySessionActiveForIndicator(): Boolean {
@@ -161,6 +168,7 @@ class GlyphStudioApp : Application() {
             utilityEngine.batteryGaugeActive.value ||
             utilityEngine.timerRunning.value ||
             physicsEngine.isRunning.value ||
+            ShakeGlyphService.isOutputActive.value ||
             _isIndicatorPreviewRunning.value
     }
 
@@ -257,7 +265,9 @@ class GlyphStudioApp : Application() {
     fun shouldKeepHardwareAliveInBackground(): Boolean {
         return keepForegroundMediaAlive() ||
             RecordingIndicatorService.isEnabled.value ||
-            RecordingIndicatorService.isServiceRunning.value
+            RecordingIndicatorService.isServiceRunning.value ||
+            ShakeGlyphService.isEnabled.value ||
+            ShakeGlyphService.isServiceRunning.value
     }
 
     /**

@@ -293,6 +293,25 @@ object RecordingIndicatorDefaults {
 }
 
 /**
+ * Action triggered when the user shakes the Phone (3a) while Shake to Glyph is armed.
+ */
+enum class ShakeGlyphMode(val label: String, val subtitle: String) {
+    TORCH_TOGGLE("Torch", "Toggle full 36-LED Glyph torch on/off"),
+    PULSE_BURST("Pulse", "Smooth 3-pulse wave across C, A & B"),
+    QUICK_FLASH("Flash", "Brief 3-second all-LED flash")
+}
+
+/**
+ * Default configuration constants for the Shake to Glyph foreground service.
+ */
+object ShakeGlyphDefaults {
+    const val DEFAULT_ENABLED = false
+    const val DEFAULT_SENSITIVITY = 0.55f
+    const val DEFAULT_BRIGHTNESS = 0.85f
+    const val DEFAULT_ALLOW_LOCKED = false
+}
+
+/**
  * Quick Settings Tile (`Glyph3A`) mode toggled on single tap from the notification shade.
  */
 enum class QuickTileMode(val label: String, val subtitleActive: String, val subtitleIdle: String) {

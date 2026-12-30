@@ -107,6 +107,28 @@
                 android:value="Monitors camera and audio recording availability to blink a rear Strip B Glyph tally LED while recording." />
         </service>
 
+        <!-- Togglable Shake to Glyph foreground accelerometer service -->
+        <service
+            android:name=".service.ShakeGlyphService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Listens for a deliberate phone shake to toggle or pulse the rear Glyph interface." />
+        </service>
+
+        <!-- Optional 1-tap Quick Settings Tile ("Shake Glyph") -->
+        <service
+            android:name=".service.ShakeGlyphTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_glyph_tile"
+            android:label="@string/shake_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Ultra-lightweight Accessibility fallback detecting com.nothing.camera foreground state -->
         <service
             android:name=".service.CameraWatcherAccessibilityService"

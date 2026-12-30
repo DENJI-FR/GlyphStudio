@@ -57,6 +57,11 @@ class AnimationStore(private val context: Context) {
         val REC_INDICATOR_STYLE = stringPreferencesKey("rec_indicator_style")
         val REC_INDICATOR_BRIGHTNESS = floatPreferencesKey("rec_indicator_brightness")
         val REC_INDICATOR_MODE = stringPreferencesKey("rec_indicator_mode")
+        val SHAKE_TO_GLYPH_ENABLED = booleanPreferencesKey("shake_to_glyph_enabled")
+        val SHAKE_GLYPH_MODE = stringPreferencesKey("shake_glyph_mode")
+        val SHAKE_GLYPH_SENSITIVITY = floatPreferencesKey("shake_glyph_sensitivity")
+        val SHAKE_GLYPH_BRIGHTNESS = floatPreferencesKey("shake_glyph_brightness")
+        val SHAKE_GLYPH_ALLOW_LOCKED = booleanPreferencesKey("shake_glyph_allow_locked")
     }
 
     val animationsFlow: Flow<List<GlyphAnimation>> = context.glyphDataStore.data.map { prefs ->
@@ -182,6 +187,27 @@ class AnimationStore(private val context: Context) {
     val recIndicatorModeFlow: Flow<RecordingDetectionMode> = context.glyphDataStore.data.map { prefs ->
         val raw = prefs[Keys.REC_INDICATOR_MODE]
         RecordingDetectionMode.entries.find { it.name == raw } ?: RecordingDetectionMode.CAMERA_ACTIVE
+    }
+
+    val shakeToGlyphEnabledFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.SHAKE_TO_GLYPH_ENABLED] ?: ShakeGlyphDefaults.DEFAULT_ENABLED
+    }
+
+    val shakeGlyphModeFlow: Flow<ShakeGlyphMode> = context.glyphDataStore.data.map { prefs ->
+        val raw = prefs[Keys.SHAKE_GLYPH_MODE]
+        ShakeGlyphMode.entries.find { it.name == raw } ?: ShakeGlyphMode.TORCH_TOGGLE
+    }
+
+    val shakeGlyphSensitivityFlow: Flow<Float> = context.glyphDataStore.data.map { prefs ->
+        (prefs[Keys.SHAKE_GLYPH_SENSITIVITY] ?: ShakeGlyphDefaults.DEFAULT_SENSITIVITY).coerceIn(0f, 1f)
+    }
+
+    val shakeGlyphBrightnessFlow: Flow<Float> = context.glyphDataStore.data.map { prefs ->
+        (prefs[Keys.SHAKE_GLYPH_BRIGHTNESS] ?: ShakeGlyphDefaults.DEFAULT_BRIGHTNESS).coerceIn(0.15f, 1.0f)
+    }
+
+    val shakeGlyphAllowLockedFlow: Flow<Boolean> = context.glyphDataStore.data.map { prefs ->
+        prefs[Keys.SHAKE_GLYPH_ALLOW_LOCKED] ?: ShakeGlyphDefaults.DEFAULT_ALLOW_LOCKED
     }
 
     suspend fun saveAnimations(list: List<GlyphAnimation>) {
@@ -509,6 +535,36 @@ class AnimationStore(private val context: Context) {
         }
     }
 
+    suspend fun setShakeToGlyphEnabled(enabled: Boolean) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.SHAKE_TO_GLYPH_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setShakeGlyphMode(mode: ShakeGlyphMode) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.SHAKE_GLYPH_MODE] = mode.name
+        }
+    }
+
+    suspend fun setShakeGlyphSensitivity(value: Float) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.SHAKE_GLYPH_SENSITIVITY] = value.coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun setShakeGlyphBrightness(value: Float) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.SHAKE_GLYPH_BRIGHTNESS] = value.coerceIn(0.15f, 1.0f)
+        }
+    }
+
+    suspend fun setShakeGlyphAllowLocked(allowed: Boolean) {
+        context.glyphDataStore.edit { prefs ->
+            prefs[Keys.SHAKE_GLYPH_ALLOW_LOCKED] = allowed
+        }
+    }
+
     suspend fun resetSystemFeedbackSettings() {
         context.glyphDataStore.edit { prefs ->
             prefs[Keys.VOLUME_MIRROR_ENABLED] = false
@@ -522,6 +578,11 @@ class AnimationStore(private val context: Context) {
             prefs[Keys.REC_INDICATOR_STYLE] = RecordingBlinkStyle.SMOOTH_PULSE.name
             prefs[Keys.REC_INDICATOR_BRIGHTNESS] = RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS
             prefs[Keys.REC_INDICATOR_MODE] = RecordingDetectionMode.CAMERA_ACTIVE.name
+            prefs[Keys.SHAKE_TO_GLYPH_ENABLED] = ShakeGlyphDefaults.DEFAULT_ENABLED
+            prefs[Keys.SHAKE_GLYPH_MODE] = ShakeGlyphMode.TORCH_TOGGLE.name
+            prefs[Keys.SHAKE_GLYPH_SENSITIVITY] = ShakeGlyphDefaults.DEFAULT_SENSITIVITY
+            prefs[Keys.SHAKE_GLYPH_BRIGHTNESS] = ShakeGlyphDefaults.DEFAULT_BRIGHTNESS
+            prefs[Keys.SHAKE_GLYPH_ALLOW_LOCKED] = ShakeGlyphDefaults.DEFAULT_ALLOW_LOCKED
             prefs.remove(Keys.VIP_RULES_JSON)
         }
     }

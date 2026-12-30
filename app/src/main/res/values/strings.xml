@@ -9,4 +9,7 @@
     <string name="rec_indicator_notif_title">Glyph Tally Standby</string>
     <string name="camera_watcher_label">Glyph3A Stock Camera Watcher</string>
     <string name="camera_watcher_description">Detects active video recording inside the stock Nothing Camera app (timer or stop/pause button) to blink Strip B. Ignores all other apps.</string>
+    <string name="shake_tile_label">Shake Glyph</string>
+    <string name="shake_glyph_channel_name">Shake to Glyph</string>
+    <string name="shake_glyph_notif_title">Shake to Glyph Armed</string>
 </resources>

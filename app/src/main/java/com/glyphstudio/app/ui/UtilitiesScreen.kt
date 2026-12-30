@@ -13,6 +13,11 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,11 +78,15 @@ import com.glyphstudio.app.data.QuickTileMode
 import com.glyphstudio.app.data.RecordingBlinkStyle
 import com.glyphstudio.app.data.RecordingDetectionMode
 import com.glyphstudio.app.data.RecordingIndicatorDefaults
+import com.glyphstudio.app.data.ShakeGlyphDefaults
+import com.glyphstudio.app.data.ShakeGlyphMode
 import com.glyphstudio.app.data.VipGlyphRule
 import com.glyphstudio.app.service.CameraWatcherAccessibilityService
 import com.glyphstudio.app.service.GlyphNotificationListenerService
 import com.glyphstudio.app.service.GlyphQuickTileService
 import com.glyphstudio.app.service.RecordingIndicatorService
+import com.glyphstudio.app.service.ShakeGlyphService
+import com.glyphstudio.app.service.ShakeGlyphTileService
 import com.glyphstudio.app.system.GlyphWidgetReceiver
 import com.glyphstudio.app.ui.components.ConnectionInfoSheet
 import com.glyphstudio.app.ui.components.FrostedCard
@@ -199,6 +208,15 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
         mutableStateOf(CameraWatcherAccessibilityService.isEnabledInSettings(context))
     }
 
+    // Shake to Glyph state
+    val shakeEnabled by app.animationStore.shakeToGlyphEnabledFlow.collectAsState(initial = ShakeGlyphDefaults.DEFAULT_ENABLED)
+    val shakeMode by app.animationStore.shakeGlyphModeFlow.collectAsState(initial = ShakeGlyphMode.TORCH_TOGGLE)
+    val shakeSensitivity by app.animationStore.shakeGlyphSensitivityFlow.collectAsState(initial = ShakeGlyphDefaults.DEFAULT_SENSITIVITY)
+    val shakeBrightness by app.animationStore.shakeGlyphBrightnessFlow.collectAsState(initial = ShakeGlyphDefaults.DEFAULT_BRIGHTNESS)
+    val shakeAllowLocked by app.animationStore.shakeGlyphAllowLockedFlow.collectAsState(initial = ShakeGlyphDefaults.DEFAULT_ALLOW_LOCKED)
+    val shakeServiceRunning by ShakeGlyphService.isServiceRunning.collectAsState()
+    val shakeOutputActive by ShakeGlyphService.isOutputActive.collectAsState()
+
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -215,6 +233,33 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
             Toast.makeText(
                 context,
                 "Notification permission is required for background monitoring",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val shakeNotifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            scope.launch {
+                app.animationStore.setShakeToGlyphEnabled(true)
+                val started = ShakeGlyphService.start(context)
+                ShakeGlyphTileService.requestUpdate(context)
+                Toast.makeText(
+                    context,
+                    if (started) "Shake to Glyph armed" else "Could not start service",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            scope.launch {
+                app.animationStore.setShakeToGlyphEnabled(false)
+                ShakeGlyphTileService.requestUpdate(context)
+            }
+            Toast.makeText(
+                context,
+                "Notification permission is required for Shake to Glyph",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -411,6 +456,184 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+
+            // Clean Nothing OS Shake to Glyph Card (secondary controls collapse when OFF)
+            item {
+                val sensPct = (shakeSensitivity * 100f).roundToInt()
+                val briPct = (shakeBrightness * 100f).roundToInt()
+                val shakeSubtitle = when {
+                    shakeOutputActive -> "Triggered · ${shakeMode.label}"
+                    shakeServiceRunning || shakeEnabled -> "Armed · ${shakeMode.label}"
+                    else -> "Shake phone to trigger rear LEDs"
+                }
+
+                FrostedCard(
+                    borderColor = if (shakeOutputActive) NothingRed else HairlineBorder
+                ) {
+                    SectionHeader(
+                        title = "SHAKE TO GLYPH",
+                        trailing = when {
+                            shakeOutputActive -> "LIVE"
+                            shakeServiceRunning || shakeEnabled -> "ON"
+                            else -> "OFF"
+                        },
+                        accentRed = shakeEnabled || shakeServiceRunning || shakeOutputActive
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    NothingSettingRow(
+                        title = "Shake to Glyph",
+                        subtitle = shakeSubtitle,
+                        trailingContent = {
+                            NothingPillSwitch(
+                                checked = shakeEnabled,
+                                accentRed = shakeOutputActive,
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        if (ShakeGlyphService.hasNotificationPermission(context)) {
+                                            scope.launch {
+                                                app.animationStore.setShakeToGlyphEnabled(true)
+                                                val started = ShakeGlyphService.start(context)
+                                                if (!started) {
+                                                    app.animationStore.setShakeToGlyphEnabled(false)
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Could not start Shake to Glyph",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                ShakeGlyphTileService.requestUpdate(context)
+                                            }
+                                        } else {
+                                            shakeNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            app.animationStore.setShakeToGlyphEnabled(false)
+                                            ShakeGlyphService.stop(context)
+                                            ShakeGlyphTileService.requestUpdate(context)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    )
+
+                    AnimatedVisibility(
+                        visible = shakeEnabled,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            HorizontalDivider(
+                                color = HairlineBorder,
+                                thickness = 1.dp,
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+
+                            // Shake Mode selector
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionHeader(title = "SHAKE MODE")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ShakeGlyphMode.entries.forEach { mode ->
+                                        StudioChip(
+                                            label = mode.label,
+                                            selected = shakeMode == mode,
+                                            onClick = {
+                                                scope.launch {
+                                                    app.animationStore.setShakeGlyphMode(mode)
+                                                    ShakeGlyphTileService.requestUpdate(context)
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = shakeMode.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            // Sensitivity slider
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                SectionHeader(title = "SENSITIVITY", trailing = "$sensPct%")
+                                StudioSlider(
+                                    value = shakeSensitivity,
+                                    valueRange = 0f..1f,
+                                    onValueChange = { value ->
+                                        scope.launch { app.animationStore.setShakeGlyphSensitivity(value) }
+                                    }
+                                )
+                            }
+
+                            // Brightness slider
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                SectionHeader(title = "BRIGHTNESS", trailing = "$briPct%")
+                                StudioSlider(
+                                    value = shakeBrightness,
+                                    valueRange = 0.15f..1.0f,
+                                    onValueChange = { value ->
+                                        scope.launch { app.animationStore.setShakeGlyphBrightness(value) }
+                                    }
+                                )
+                            }
+
+                            // Allow when screen is locked toggle
+                            NothingSettingRow(
+                                title = "Allow when locked",
+                                subtitle = "Detect shakes with screen off or locked",
+                                trailingContent = {
+                                    NothingPillSwitch(
+                                        checked = shakeAllowLocked,
+                                        onCheckedChange = { allowed ->
+                                            scope.launch { app.animationStore.setShakeGlyphAllowLocked(allowed) }
+                                        }
+                                    )
+                                }
+                            )
+
+                            HorizontalDivider(color = HairlineBorder, thickness = 1.dp)
+
+                            // Optional 1-tap Quick Settings Tile pin shortcut
+                            NothingSettingRow(
+                                title = "Add Shake Glyph tile",
+                                subtitle = "Toggle directly from Quick Settings",
+                                trailingText = "Pin",
+                                showChevron = true,
+                                onClick = {
+                                    val sbm = context.getSystemService(StatusBarManager::class.java)
+                                    if (sbm != null) {
+                                        sbm.requestAddTileService(
+                                            ComponentName(context, ShakeGlyphTileService::class.java),
+                                            context.getString(R.string.shake_tile_label),
+                                            Icon.createWithResource(context, R.drawable.ic_glyph_tile),
+                                            context.mainExecutor
+                                        ) { resultCode ->
+                                            val msg = if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
+                                                "Shake Glyph tile added"
+                                            } else {
+                                                "Drag Shake Glyph from Edit Tiles"
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "Add Shake Glyph from Quick Settings edit", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1353,10 +1576,11 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
     if (showResetDialog) {
         ResetConfirmDialog(
             tabName = "Tools",
-            summary = "Stops Recording Indicator & active gauges, resets Focus Timer to 25:00, clears VIP rules & system toggles, turns off Bedside/Softbox, and reverts Glyph3A tile mode to Visualizer.",
+            summary = "Stops Recording Indicator, Shake to Glyph & active gauges, resets Focus Timer to 25:00, clears VIP rules & system toggles, turns off Bedside/Softbox, and reverts Glyph3A tile mode to Visualizer.",
             onConfirm = {
                 app.setQuickTileActiveMode(null)
                 RecordingIndicatorService.stop(context)
+                ShakeGlyphService.stop(context)
                 app.stopIndicatorPreview()
                 app.utilityEngine.resetToDefaults()
                 app.flexEngine.resetToDefaults()
@@ -1366,6 +1590,7 @@ fun UtilitiesScreen(app: GlyphStudioApp) {
                     app.animationStore.setQuickTileMode(QuickTileMode.VISUALIZER)
                     app.animationStore.resetSystemFeedbackSettings()
                     GlyphQuickTileService.requestUpdate(context)
+                    ShakeGlyphTileService.requestUpdate(context)
                 }
                 showResetDialog = false
                 Toast.makeText(context, "Tools reset to original settings", Toast.LENGTH_SHORT).show()
