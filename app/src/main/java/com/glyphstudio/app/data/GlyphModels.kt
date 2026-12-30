@@ -306,7 +306,7 @@ enum class ShakeGlyphMode(val label: String, val subtitle: String) {
  */
 object ShakeGlyphDefaults {
     const val DEFAULT_ENABLED = false
-    const val DEFAULT_SENSITIVITY = 0.55f
+    const val DEFAULT_SENSITIVITY = 0.70f
     const val DEFAULT_BRIGHTNESS = 0.85f
     const val DEFAULT_ALLOW_LOCKED = false
 }

@@ -46,7 +46,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -91,8 +90,11 @@ class ShakeGlyphService : Service(), SensorEventListener {
     @Volatile
     private var hasConfirmedEnabledFromStore = false
 
-    // High-pass filtered acceleration peak detector state.
-    private var gravityFiltered = SensorManager.GRAVITY_EARTH
+    // Per-axis low-pass gravity estimate for responsive 3D linear acceleration shake detection.
+    private var gravityInitialized = false
+    private var gravityX = 0f
+    private var gravityY = 0f
+    private var gravityZ = SensorManager.GRAVITY_EARTH
     private var lastPeakMs = 0L
     private var peakCount = 0
     private var lastTriggerMs = 0L
@@ -253,26 +255,58 @@ class ShakeGlyphService : Service(), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent?) {
         if (!currentEnabled || event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
 
+        val x = event.values[0]
+        val y = event.values[1]
+        val z = event.values[2]
+
+        // Seed gravity on first sample so portrait/landscape holding never looks like a false spike.
+        if (!gravityInitialized) {
+            gravityX = x
+            gravityY = y
+            gravityZ = z
+            gravityInitialized = true
+            return
+        }
+
+        // Per-axis low-pass gravity estimate preserves lateral/chopping acceleration during reversals.
+        gravityX = gravityX * GRAVITY_ALPHA + x * (1f - GRAVITY_ALPHA)
+        gravityY = gravityY * GRAVITY_ALPHA + y * (1f - GRAVITY_ALPHA)
+        gravityZ = gravityZ * GRAVITY_ALPHA + z * (1f - GRAVITY_ALPHA)
+
+        val lx = x - gravityX
+        val ly = y - gravityY
+        val lz = z - gravityZ
+        val linearAccel = sqrt((lx * lx + ly * ly + lz * lz).toDouble()).toFloat()
+
         val now = System.currentTimeMillis()
-        // Enforce 2.5s cooldown immediately so back-swing spikes are ignored completely.
+        // Enforce 2.5s cooldown immediately so the back-swing of the same shake never toggles back OFF.
         if (now - lastTriggerMs < COOLDOWN_MS) {
             return
         }
 
-        val x = event.values[0]
-        val y = event.values[1]
-        val z = event.values[2]
-        val magnitude = sqrt((x * x + y * y + z * z).toDouble()).toFloat()
-
-        // Smooth gravity baseline so slow tilts never trigger a shake.
-        gravityFiltered = gravityFiltered * 0.85f + magnitude * 0.15f
-        val linearAccel = abs(magnitude - gravityFiltered)
-
-        // Sensitivity 0f -> 19.5 m/s², 1f -> 7.5 m/s².
+        // Responsive threshold curve:
+        // 0% -> 12.0 m/s² (firm), 55% -> 6.9 m/s², 70% (default) -> 5.6 m/s², 100% -> 2.8 m/s² (ultra-sensitive).
         val threshold = MAX_SHAKE_THRESHOLD - (currentSensitivity * (MAX_SHAKE_THRESHOLD - MIN_SHAKE_THRESHOLD))
         if (linearAccel < threshold) return
 
-        if (now - lastPeakMs <= PEAK_WINDOW_MS) {
+        // Fast path: a single crisp, energetic chop/flick triggers immediately.
+        val isStrongSingleFlick = linearAccel >= threshold * SINGLE_FLICK_MULTIPLIER
+        if (isStrongSingleFlick) {
+            resetDetectorBuffer(triggerTimeMs = now, curX = x, curY = y, curZ = z)
+            if (!isDeviceAllowedToTrigger()) {
+                Log.d(TAG, "Strong shake ignored (screen off/locked).")
+                return
+            }
+            onShakeDetected()
+            return
+        }
+
+        // Standard path: two distinct acceleration strokes within 750ms (ignoring consecutive same-stroke samples < 65ms).
+        val gapMs = now - lastPeakMs
+        if (lastPeakMs > 0L && gapMs < MIN_PEAK_GAP_MS) {
+            return
+        }
+        if (lastPeakMs > 0L && gapMs <= PEAK_WINDOW_MS) {
             peakCount++
         } else {
             peakCount = 1
@@ -280,7 +314,7 @@ class ShakeGlyphService : Service(), SensorEventListener {
         lastPeakMs = now
 
         if (peakCount >= REQUIRED_PEAKS) {
-            resetDetectorBuffer(triggerTimeMs = now)
+            resetDetectorBuffer(triggerTimeMs = now, curX = x, curY = y, curZ = z)
             if (!isDeviceAllowedToTrigger()) {
                 Log.d(TAG, "Shake ignored because screen is off/locked.")
                 return
@@ -292,14 +326,22 @@ class ShakeGlyphService : Service(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     /**
-     * Resets peak buffer & baseline immediately after a trigger so the return swing of the same
-     * shake can never double-fire and toggle the Glyph right back OFF.
+     * Resets peak buffer & snaps gravity baseline to the current orientation immediately after a
+     * trigger so the return swing of the same shake can never double-fire and toggle right back OFF.
      */
-    private fun resetDetectorBuffer(triggerTimeMs: Long) {
+    private fun resetDetectorBuffer(
+        triggerTimeMs: Long,
+        curX: Float = 0f,
+        curY: Float = 0f,
+        curZ: Float = SensorManager.GRAVITY_EARTH
+    ) {
         lastTriggerMs = triggerTimeMs
         lastPeakMs = 0L
         peakCount = 0
-        gravityFiltered = SensorManager.GRAVITY_EARTH
+        gravityX = curX
+        gravityY = curY
+        gravityZ = curZ
+        gravityInitialized = true
     }
 
     private fun isDeviceAllowedToTrigger(): Boolean {
@@ -452,6 +494,7 @@ class ShakeGlyphService : Service(), SensorEventListener {
             Log.w(TAG, "Failed to unregister shake accelerometer", t)
         } finally {
             sensorRegistered = false
+            gravityInitialized = false
             peakCount = 0
             lastPeakMs = 0L
         }
@@ -560,9 +603,12 @@ class ShakeGlyphService : Service(), SensorEventListener {
         private const val NOTIFICATION_ID = 3408
         const val ACTION_STOP = "com.glyphstudio.app.action.STOP_SHAKE_GLYPH"
 
-        private const val MAX_SHAKE_THRESHOLD = 19.5f
-        private const val MIN_SHAKE_THRESHOLD = 7.5f
-        private const val PEAK_WINDOW_MS = 450L
+        private const val GRAVITY_ALPHA = 0.80f
+        private const val MAX_SHAKE_THRESHOLD = 12.0f
+        private const val MIN_SHAKE_THRESHOLD = 2.8f
+        private const val SINGLE_FLICK_MULTIPLIER = 1.45f
+        private const val MIN_PEAK_GAP_MS = 65L
+        private const val PEAK_WINDOW_MS = 750L
         private const val REQUIRED_PEAKS = 2
         private const val COOLDOWN_MS = 2_500L
         private const val QUICK_FLASH_DURATION_MS = 3_000L
