@@ -76,7 +76,11 @@ class GlyphStudioApp : Application() {
         super.onCreate()
         glyphController = GlyphController(applicationContext)
         glyphController.keepAlivePredicate = { shouldKeepHardwareAliveInBackground() }
-        glyphController.protectBackgroundOutputPredicate = { RecordingIndicatorService.isBlinking.value }
+        glyphController.protectBackgroundOutputPredicate = {
+            glyphController.isRecordingActive.value ||
+                glyphController.isShakeTorchOn.value ||
+                RecordingIndicatorService.isBlinking.value
+        }
         animationStore = AnimationStore(applicationContext)
         playbackEngine = PlaybackEngine(appScope, glyphController)
         composerEngine = ComposerEngine(this, appScope, glyphController)
@@ -149,18 +153,18 @@ class GlyphStudioApp : Application() {
     fun isQuickTileActive(): Boolean = _quickTileActiveMode.value != null
 
     /**
-     * Priority guard for [RecordingIndicatorService]: returns `true` whenever Torch, Visualizer,
-     * Composer, Toys, Animations, Quick Tile, Shake, or any foreground effect owns the Glyph LEDs so the
-     * background tally light never interrupts or overwrites an active session.
+     * Priority guard for [RecordingIndicatorService]: returns `true` only when a foreground
+     * creative/utility session (Visualizer, Composer, Toys, Animations, etc.) owns the LEDs.
+     * Shake Torch / Torch do NOT block Recording Indicator because [GlyphController]'s Priority 1
+     * arbiter blinks Strip B (`31..35`) while keeping `0..30` solidly lit when both are active.
      */
     fun isPrioritySessionActiveForIndicator(): Boolean {
-        return glyphController.torchEnabled.value ||
-            audioVisualizerEngine.isRunning.value ||
+        return audioVisualizerEngine.isRunning.value ||
             composerEngine.isPlaying.value ||
             composerEngine.isRecording.value ||
             playbackEngine.isPlaying.value ||
             glyphToysEngine.activeToy.value != null ||
-            isQuickTileActive() ||
+            (isQuickTileActive() && _quickTileActiveMode.value != QuickTileMode.TORCH) ||
             systemFeedbackEngine.thermalAlertActive.value ||
             flexEngine.radarRunning.value ||
             flexEngine.shutterRunning.value ||
@@ -168,7 +172,6 @@ class GlyphStudioApp : Application() {
             utilityEngine.batteryGaugeActive.value ||
             utilityEngine.timerRunning.value ||
             physicsEngine.isRunning.value ||
-            ShakeGlyphService.isOutputActive.value ||
             _isIndicatorPreviewRunning.value
     }
 
@@ -264,6 +267,8 @@ class GlyphStudioApp : Application() {
 
     fun shouldKeepHardwareAliveInBackground(): Boolean {
         return keepForegroundMediaAlive() ||
+            glyphController.isRecordingActive.value ||
+            glyphController.isShakeTorchOn.value ||
             RecordingIndicatorService.isEnabled.value ||
             RecordingIndicatorService.isServiceRunning.value ||
             ShakeGlyphService.isEnabled.value ||

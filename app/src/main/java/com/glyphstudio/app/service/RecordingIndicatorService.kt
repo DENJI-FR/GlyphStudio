@@ -32,8 +32,8 @@ import com.glyphstudio.app.R
 import com.glyphstudio.app.data.RecordingBlinkStyle
 import com.glyphstudio.app.data.RecordingDetectionMode
 import com.glyphstudio.app.data.RecordingIndicatorDefaults
+import com.glyphstudio.app.glyph.GlyphController
 import com.glyphstudio.app.glyph.GlyphMapping
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,26 +47,17 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
- * Lightweight optional foreground service replicating a classic camcorder **Recording Indicator**
- * tally blink on Strip B (`B1–B5` → SDK indices `31, 32, 33, 34, 35`) or a single pixel (`31..35`).
+ * Lightweight optional foreground service (`specialUse`) detecting active video recording for
+ * both third-party apps (Snapchat, Google Lens, etc. via `CameraManager.AvailabilityCallback` +
+ * `micActive`) and the stock Nothing Camera app (`com.nothing.camera` via
+ * [CameraWatcherAccessibilityService] + `UsageStatsManager` fallback).
  *
- * Nothing Phone (3a) / Nothing Camera (`com.nothing.camera`) reliability:
- * - Tracks **EVERY** logical and physical camera ID reported by `CameraManager.AvailabilityCallback`,
- *   including hidden/vendor OEM IDs absent from `cameraIdList` or throwing on `getCameraCharacteristics()`.
- *   Only ignores a camera ID when `getCameraCharacteristics()` *succeeds* and explicitly returns
- *   [CameraCharacteristics.LENS_FACING_FRONT].
- * - Maintains a live ring buffer (`lastCameraEvent`) of the last 3 raw callback events plus
- *   `activeCamIds` so you can immediately verify which ID Nothing Camera fires (or `"NONE"`).
- * - Always polls `UsageStatsManager` (when Usage Access is granted) inside the service watcher loop
- *   so `com.nothing.camera` still triggers Strip B (`31..35`) even if Nothing OS completely suppresses
- *   `AvailabilityCallback` for the stock camera app.
- * - Passes all 5 Strip B indices (`intArrayOf(31, 32, 33, 34, 35)`) together in a single
- *   `GlyphController.setChannels(indices, brightness)` call on every pulse tick inside this
- *   Service's own `SupervisorJob() + Dispatchers.Default` scope.
+ * Arbiter integration:
+ * - Never owns a competing blink coroutine or calls `turnOff()` directly.
+ * - Reports state strictly through [GlyphController.setRecordingActive], where **Priority 1**
+ *   blinks Strip B (`B1–B5`, indices `31..35`) seamlessly — even while Shake Torch holds `0..30` lit.
  */
 class RecordingIndicatorService : Service() {
 
@@ -101,13 +92,17 @@ class RecordingIndicatorService : Service() {
     @Volatile
     private var currentMode = RecordingDetectionMode.CAMERA_ACTIVE
 
-    private var blinkJob: Job? = null
     private var monitorJob: Job? = null
     private var activeCamPollJob: Job? = null
     private var prefsJob: Job? = null
     private var stockCamJob: Job? = null
+
     @Volatile
-    private var didWriteHardware = false
+    private var explicitStopRequested = false
+    @Volatile
+    private var hasConfirmedEnabledFromStore = false
+    @Volatile
+    private var lastStockVideoDetectedMs = 0L
 
     private val app: GlyphStudioApp
         get() = application as GlyphStudioApp
@@ -204,7 +199,6 @@ class RecordingIndicatorService : Service() {
             return
         }
 
-        // Bind and open the Application-scoped Glyph session for background pulsing.
         app.glyphController.init()
         app.glyphController.ensureSessionOpen()
         registerDetectionCallbacks()
@@ -213,18 +207,13 @@ class RecordingIndicatorService : Service() {
         startPriorityWatcher()
     }
 
-    @Volatile
-    private var explicitStopRequested = false
-    @Volatile
-    private var hasConfirmedEnabledFromStore = false
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             explicitStopRequested = true
             currentEnabled = false
             _isEnabled.value = false
             lastStockVideoDetectedMs = 0L
-            stopBlinking(clearHardware = true)
+            releaseRecordingArbiter()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -232,8 +221,10 @@ class RecordingIndicatorService : Service() {
         currentEnabled = true
         _isEnabled.value = true
         startForegroundSafe(statusSubtitle = currentNotificationSubtitle())
-        app.glyphController.ensureSessionOpen()
-        app.glyphController.refreshSessionIfStale()
+        runCatching {
+            app.glyphController.ensureSessionOpen()
+            app.glyphController.refreshSessionIfStale()
+        }
         if (!cameraCallbackRegistered || !audioCallbackRegistered) {
             registerDetectionCallbacks()
         }
@@ -245,7 +236,6 @@ class RecordingIndicatorService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep the foreground service alive when GlyphStudio is swiped from Recents.
         if (currentEnabled && _isEnabled.value) {
             startForegroundSafe(statusSubtitle = currentNotificationSubtitle())
         }
@@ -266,7 +256,7 @@ class RecordingIndicatorService : Service() {
         stockCamJob?.cancel()
         monitorJob?.cancel()
         stopActiveCameraPoll()
-        stopBlinking(clearHardware = true)
+        releaseRecordingArbiter()
         unregisterDetectionCallbacks()
         serviceScope.cancel()
         super.onDestroy()
@@ -299,31 +289,25 @@ class RecordingIndicatorService : Service() {
                     currentEnabled = true
                     _isEnabled.value = true
                 } else if (explicitStopRequested || hasConfirmedEnabledFromStore) {
-                    // Only tear down on false after we have either seen true in DataStore
-                    // or received an explicit stop action (avoids stale startup race killing the service).
                     currentEnabled = false
                     _isEnabled.value = false
-                    stopBlinking(clearHardware = true)
+                    releaseRecordingArbiter()
                     stopSelf()
                     return@collectLatest
                 }
 
-                if (styleOrPixelChanged && blinkJob?.isActive == true) {
-                    restartBlinkLoop()
-                } else {
-                    evaluateState()
+                if (styleOrPixelChanged) {
+                    app.glyphController.updateRecordingConfig(
+                        pixel = currentPixel,
+                        style = currentStyle,
+                        brightness = currentBrightness
+                    )
                 }
+                evaluateState()
             }
         }
     }
 
-    @Volatile
-    private var lastStockVideoDetectedMs = 0L
-
-    /**
-     * Reacts immediately whenever [CameraWatcherAccessibilityService] sees `com.nothing.camera`
-     * open/close or start/stop recording video (zero polling delay).
-     */
     private fun observeStockCameraWatcher() {
         stockCamJob?.cancel()
         stockCamJob = serviceScope.launch {
@@ -345,13 +329,6 @@ class RecordingIndicatorService : Service() {
         }
     }
 
-    /**
-     * Lightweight watcher loop running while the service is armed:
-     * 1. Checks `UsageStatsManager` (when granted) as a secondary fallback alongside
-     *    [CameraWatcherAccessibilityService].
-     * 2. Ensures the indicator yields instantly to Torch / Visualizer / Composer / Toys, and
-     *    resumes once they finish.
-     */
     private fun startPriorityWatcher() {
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
@@ -365,10 +342,6 @@ class RecordingIndicatorService : Service() {
         }
     }
 
-    /**
-     * Lightweight 500ms mic poll active while any third-party camera OR the stock Nothing Camera
-     * app is open.
-     */
     private fun startActiveCameraPoll() {
         if (activeCamPollJob?.isActive == true) return
         activeCamPollJob = serviceScope.launch {
@@ -469,10 +442,6 @@ class RecordingIndicatorService : Service() {
         }
         _fgPkg.value = resolvedFgPkg
 
-        // Video Only mode:
-        // - Third-party cameras (Snapchat, Lens, etc.): require BOTH camera active AND micActive.
-        // - Stock Nothing Camera: require stockCamActive AND (UI recording node OR micActive fallback),
-        //   with a brief 1s grace hold so single-frame transitions never kill the blink after 1 pulse.
         if (stockCamActive && (stockCamRecording || audioRecordingActive)) {
             lastStockVideoDetectedMs = now
         } else if (!stockCamActive) {
@@ -492,148 +461,33 @@ class RecordingIndicatorService : Service() {
         }
         _isRecordingDetected.value = detected
 
-        if (!detected) {
-            _isYieldingToPriority.value = false
-            if (blinkJob?.isActive == true || didWriteHardware) {
-                stopBlinking(clearHardware = true)
-                updateNotification(currentNotificationSubtitle())
-            }
-            return
-        }
+        val yieldingToForegroundTool = detected && app.isPrioritySessionActiveForIndicator()
+        _isYieldingToPriority.value = yieldingToForegroundTool
 
-        // Priority rule: never interrupt or overwrite active Torch, Visualizer, Composer, etc.
-        if (app.isPrioritySessionActiveForIndicator()) {
-            _isYieldingToPriority.value = true
-            if (blinkJob?.isActive == true) {
-                stopBlinking(clearHardware = false)
-                updateNotification(currentNotificationSubtitle())
-            }
-            return
-        }
+        val shouldBlink = detected && !yieldingToForegroundTool
+        val prevBlinking = _isBlinking.value
+        _isBlinking.value = shouldBlink
 
-        _isYieldingToPriority.value = false
-        if (blinkJob?.isActive != true) {
-            app.glyphController.ensureSessionOpen()
-            restartBlinkLoop()
+        // Delegate exclusively to GlyphController's Priority 1 arbiter (never calls turnOff directly).
+        app.glyphController.setRecordingActive(
+            active = shouldBlink,
+            pixel = currentPixel,
+            style = currentStyle,
+            brightness = currentBrightness
+        )
+
+        if (prevBlinking != shouldBlink) {
             updateNotification(currentNotificationSubtitle())
         }
     }
 
-    private fun restartBlinkLoop() {
-        blinkJob?.cancel()
-        _isBlinking.value = true
-        didWriteHardware = true
-
-        blinkJob = serviceScope.launch {
-            try {
-                // Ensure the Nothing Glyph session is registered, fresh & open on this Service's scope.
-                runCatching {
-                    app.glyphController.ensureSessionOpen()
-                    app.glyphController.refreshSessionIfStale(staleAfterMs = 15_000L)
-                }.onFailure { err ->
-                    Log.w(TAG, "Initial session check failed in blink loop: ${err.message}")
-                }
-
-                val pixel = currentPixel
-                val style = currentStyle
-                val maxBri = currentBrightness.coerceIn(0.10f, 1.0f)
-
-                when (style) {
-                    RecordingBlinkStyle.SMOOTH_PULSE -> {
-                        val periodMs = 1_100L
-                        val stepMs = 33L
-                        val startMs = System.currentTimeMillis()
-                        while (isActive) {
-                            if (app.isPrioritySessionActiveForIndicator()) {
-                                _isYieldingToPriority.value = true
-                                _isBlinking.value = false
-                                didWriteHardware = false
-                                return@launch
-                            }
-                            try {
-                                if (!app.glyphController.isConnected) {
-                                    app.glyphController.ensureSessionOpen()
-                                }
-                                val elapsed = (System.currentTimeMillis() - startMs) % periodMs
-                                val phase = (elapsed.toFloat() / periodMs.toFloat()) * 2f * PI.toFloat()
-                                val wave = ((sin(phase - (PI.toFloat() / 2f)) + 1f) * 0.5f).coerceIn(0f, 1f)
-                                pushStripBFrame(app, pixel, wave * maxBri)
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (t: Throwable) {
-                                Log.w(TAG, "Recovered from Glyph error on smooth-pulse tick: ${t.message}")
-                                delay(250L)
-                                continue
-                            }
-                            delay(stepMs)
-                        }
-                    }
-
-                    RecordingBlinkStyle.CRISP_TALLY -> {
-                        while (isActive) {
-                            if (app.isPrioritySessionActiveForIndicator()) {
-                                _isYieldingToPriority.value = true
-                                _isBlinking.value = false
-                                didWriteHardware = false
-                                return@launch
-                            }
-                            try {
-                                if (!app.glyphController.isConnected) {
-                                    app.glyphController.ensureSessionOpen()
-                                }
-                                pushStripBFrame(app, pixel, maxBri)
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (t: Throwable) {
-                                Log.w(TAG, "Recovered from Glyph error on crisp-tally ON tick: ${t.message}")
-                            }
-                            delay(550L)
-                            if (app.isPrioritySessionActiveForIndicator()) {
-                                _isYieldingToPriority.value = true
-                                _isBlinking.value = false
-                                didWriteHardware = false
-                                return@launch
-                            }
-                            try {
-                                if (!app.glyphController.isConnected) {
-                                    app.glyphController.ensureSessionOpen()
-                                }
-                                pushStripBFrame(app, pixel, 0f)
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (t: Throwable) {
-                                Log.w(TAG, "Recovered from Glyph error on crisp-tally OFF tick: ${t.message}")
-                            }
-                            delay(550L)
-                        }
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Log.e(TAG, "Unexpected blink loop failure", t)
-            } finally {
-                _isBlinking.value = false
-            }
-        }
-    }
-
-    private fun stopBlinking(clearHardware: Boolean) {
-        blinkJob?.cancel()
-        blinkJob = null
-        // Clear _isBlinking first so GlyphController.turnOff(force = false) is permitted.
+    private fun releaseRecordingArbiter() {
         _isBlinking.value = false
-        if (clearHardware && didWriteHardware && !app.isPrioritySessionActiveForIndicator()) {
-            try {
-                if (!app.glyphController.isConnected) {
-                    app.glyphController.ensureSessionOpen()
-                }
-                app.glyphController.turnOff(force = false)
-            } catch (t: Throwable) {
-                Log.w(TAG, "Safe turnOff() failed in stopBlinking: ${t.message}")
-            }
+        runCatching {
+            app.glyphController.setRecordingActive(active = false)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to release recording state cleanly: ${err.message}")
         }
-        didWriteHardware = false
     }
 
     private fun registerDetectionCallbacks() {
@@ -713,11 +567,6 @@ class RecordingIndicatorService : Service() {
         _activeCamIds.value = unavailableCameraIds.toSet()
     }
 
-    /**
-     * Returns `true` ONLY when `getCameraCharacteristics(cameraId)` succeeds AND explicitly
-     * reports [CameraCharacteristics.LENS_FACING_FRONT]. Hidden/vendor OEM IDs or exceptions
-     * return `false` so they are never dropped.
-     */
     private fun isExplicitFrontCamera(cameraId: String): Boolean {
         return try {
             val facing = cameraManager?.getCameraCharacteristics(cameraId)
@@ -829,7 +678,7 @@ class RecordingIndicatorService : Service() {
         const val NOTHING_CAMERA_PACKAGE = "com.nothing.camera"
         const val ACTION_STOP = "com.glyphstudio.app.action.STOP_REC_INDICATOR"
 
-        val FULL_B_INDICES = intArrayOf(31, 32, 33, 34, 35)
+        val FULL_B_INDICES = GlyphController.FULL_B_INDICES
 
         private val _isEnabled = MutableStateFlow(false)
         val isEnabled: StateFlow<Boolean> = _isEnabled.asStateFlow()
@@ -912,9 +761,7 @@ class RecordingIndicatorService : Service() {
         }
 
         /**
-         * Passes either a single Strip B pixel (`31..35`) or all 5 Strip B indices
-         * (`intArrayOf(31, 32, 33, 34, 35)`) together in a single `setChannels` call so the
-         * entire diagonal strip fades or blinks in perfect sync with zero stutter.
+         * Preview helper used by Settings pixel flash / 3-second test blink.
          */
         fun pushStripBFrame(app: GlyphStudioApp, pixel: Int, level: Float) {
             val targetIndices = if (pixel == RecordingIndicatorDefaults.FULL_B_STRIP || pixel !in GlyphMapping.B_RANGE) {
@@ -923,10 +770,7 @@ class RecordingIndicatorService : Service() {
                 intArrayOf(pixel)
             }
             try {
-                if (!app.glyphController.isConnected) {
-                    app.glyphController.ensureSessionOpen()
-                }
-                app.glyphController.setChannels(targetIndices, level)
+                app.glyphController.pushPreviewStripB(targetIndices, level)
             } catch (t: Throwable) {
                 Log.w(TAG, "pushStripBFrame failed safely: ${t.message}")
             }

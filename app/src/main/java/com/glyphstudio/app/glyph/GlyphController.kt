@@ -7,15 +7,28 @@ import android.os.Handler
 import android.os.Looper
 import android.os.RemoteException
 import android.util.Log
+import com.glyphstudio.app.data.RecordingBlinkStyle
+import com.glyphstudio.app.data.RecordingIndicatorDefaults
+import com.glyphstudio.app.data.ShakeGlyphDefaults
 import com.nothing.ketchum.Common
 import com.nothing.ketchum.Glyph
 import com.nothing.ketchum.GlyphException
 import com.nothing.ketchum.GlyphManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Connection status exposed to the UI for the status pill and hardware diagnostics.
@@ -37,29 +50,28 @@ sealed interface GlyphConnectionState {
 }
 
 /**
- * Hardened, thread-safe, Application-scoped wrapper around the official Nothing Glyph Developer Kit
- * (`GlyphManager`, `GlyphFrame`, `Common.is24111()`) built exclusively for Nothing Phone (3a).
+ * Hardened, thread-safe, Application-scoped wrapper and **single priority-based state arbiter**
+ * around the official Nothing Glyph Developer Kit (`GlyphManager`, `GlyphFrame`, `Common.is24111()`)
+ * built exclusively for Nothing Phone (3a).
  *
- * Reliability guarantees:
- * - Always binds using `context.applicationContext` so switching away from `MainActivity` (e.g. to
- *   Nothing Camera) never destroys or unbinds `GlyphManager`.
- * - Tracks `isConnected` (`serviceConnected && sessionOpen`) separately from `isBinding` so
- *   `register()` is only called once `onServiceConnected` has fired.
- * - On `onServiceDisconnected()` or dead-binder errors, marks `isConnected = false`, waits `1.5s`,
- *   and automatically retries `init()` → `register()` → `openSession()` with exponential backoff
- *   capped at `24s` (up to `MAX_AUTO_RECONNECT_ATTEMPTS`).
- * - Guards every `GlyphManager` / `GlyphFrame` call in `try/catch` so a dead binder or transient
- *   IPC error can never crash the caller or blink coroutine.
- * - Consults [keepAlivePredicate] in [pause] and [destroy] and [protectBackgroundOutputPredicate]
- *   in non-forced [turnOff] calls so active background features stay uninterrupted.
- * - Uses [GlyphManager.setFrameColors] for atomic 36-channel frame rendering.
+ * Arbiter priority (single `arbiterJob` — no fighting coroutines or idle `turnOff()` calls):
+ * - **Priority 1 (`isRecordingActive == true`):** Blinks Strip B (`B1–B5`, indices `31..35`, or
+ *   selected pixel). If [isShakeTorchOn] is also `true`, keeps `0..30` solidly lit while blinking
+ *   Strip B in the exact same atomic frame call.
+ * - **Priority 2 (`!isRecordingActive && isShakeTorchOn == true`):** Keeps all `0..35` solidly lit
+ *   with NO auto-off timer and NO `turnOff()` calls from idle services.
+ * - **Priority 3 (`!isRecordingActive && !isShakeTorchOn`):** Cancels the arbiter loop and calls
+ *   `turnOff()` once cleanly (only when the arbiter owned the hardware output).
  */
 class GlyphController(context: Context) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val arbiterScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var glyphManager: GlyphManager? = null
+    private var arbiterJob: Job? = null
+
     @Volatile
     private var sessionOpen = false
     @Volatile
@@ -82,6 +94,26 @@ class GlyphController(context: Context) {
 
     private val lock = Any()
 
+    // Arbiter state & configuration
+    private val _isRecordingActive = MutableStateFlow(false)
+    val isRecordingActive: StateFlow<Boolean> = _isRecordingActive.asStateFlow()
+
+    private val _isShakeTorchOn = MutableStateFlow(false)
+    val isShakeTorchOn: StateFlow<Boolean> = _isShakeTorchOn.asStateFlow()
+
+    @Volatile
+    private var recordingPixel: Int = RecordingIndicatorDefaults.DEFAULT_PIXEL
+    @Volatile
+    private var recordingStyle: RecordingBlinkStyle = RecordingBlinkStyle.SMOOTH_PULSE
+    @Volatile
+    private var recordingBrightness: Float = RecordingIndicatorDefaults.DEFAULT_BRIGHTNESS
+    @Volatile
+    private var shakeBrightness: Float = ShakeGlyphDefaults.DEFAULT_BRIGHTNESS
+    @Volatile
+    private var arbiterOwnedOutput: Boolean = false
+    @Volatile
+    private var activeArbiterMode: ArbiterMode = ArbiterMode.IDLE
+
     private val _connectionState = MutableStateFlow<GlyphConnectionState>(
         GlyphConnectionState.Simulator("Initializing")
     )
@@ -102,15 +134,9 @@ class GlyphController(context: Context) {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-    /**
-     * True while a Glyph hardware session is bound, registered, and open.
-     */
     val isConnected: Boolean
         get() = serviceConnected && sessionOpen && glyphManager != null
 
-    /**
-     * True while a Glyph hardware session is registered and open.
-     */
     val isSessionOpen: Boolean
         get() = sessionOpen
 
@@ -129,26 +155,31 @@ class GlyphController(context: Context) {
         }
 
     /**
-     * Host predicate consulted by [pause] and [destroy] so background services
-     * (e.g. `RecordingIndicatorService`, Torch, Quick Tile) keep the Glyph session alive
-     * when `MainActivity` pauses, stops, or finishes.
+     * Host predicate consulted by [pause] and [destroy] so background services keep the Glyph
+     * session alive when `MainActivity` pauses, stops, or finishes.
      */
     @Volatile
     var keepAlivePredicate: (() -> Boolean)? = null
 
     /**
      * Host predicate consulted by non-forced [turnOff] calls (`force = false`) so UI
-     * `DisposableEffect`s and foreground engines cannot clear Strip B while
-     * `RecordingIndicatorService` is actively blinking.
+     * `DisposableEffect`s and idle engines cannot clear active background output.
      */
     @Volatile
     var protectBackgroundOutputPredicate: (() -> Boolean)? = null
+
+    private enum class ArbiterMode {
+        IDLE,
+        RECORDING_ONLY,
+        RECORDING_WITH_SHAKE_TORCH,
+        SHAKE_TORCH_ONLY
+    }
 
     private val autoReconnectRunnable = Runnable {
         synchronized(lock) {
             autoReconnectScheduled = false
             if (tornDown || !isHardwarePhone3a) return@synchronized
-            if (sessionOpen && serviceConnected && glyphManager != null) {
+            if (isConnected) {
                 autoReconnectAttempts = 0
                 return@synchronized
             }
@@ -168,6 +199,7 @@ class GlyphController(context: Context) {
 
     private val callback = object : GlyphManager.Callback {
         override fun onServiceConnected(componentName: ComponentName?) {
+            val shouldReconcile: Boolean
             synchronized(lock) {
                 serviceConnected = true
                 isBinding = false
@@ -179,6 +211,10 @@ class GlyphController(context: Context) {
                 } else if (shouldRetryAfterRegisterFailureLocked()) {
                     scheduleAutoReconnectLocked(reason = "onServiceConnectedFailure")
                 }
+                shouldReconcile = opened && (_isRecordingActive.value || _isShakeTorchOn.value)
+            }
+            if (shouldReconcile) {
+                reconcileGlyphState(forceRestart = true)
             }
         }
 
@@ -202,10 +238,260 @@ class GlyphController(context: Context) {
         }
     }
 
+    // ==================== UNIFIED PRIORITY STATE ARBITER ====================
+
     /**
-     * Binds to Nothing's Glyph system service using `applicationContext`.
-     * Safe to call from any thread or multiple times; does not disturb an active binding or session.
+     * Updates the **Priority 1** Recording Indicator state (`B1–B5`, indices `31..35`).
+     * Never calls `turnOff()` directly; delegates to [reconcileGlyphState].
      */
+    fun setRecordingActive(
+        active: Boolean,
+        pixel: Int = recordingPixel,
+        style: RecordingBlinkStyle = recordingStyle,
+        brightness: Float = recordingBrightness
+    ) {
+        val validPixel = sanitizeStripBPixel(pixel)
+        val clampedBri = brightness.coerceIn(0.10f, 1.0f)
+        val configChanged = validPixel != recordingPixel ||
+            style != recordingStyle ||
+            clampedBri != recordingBrightness
+        val activeChanged = _isRecordingActive.value != active
+
+        recordingPixel = validPixel
+        recordingStyle = style
+        recordingBrightness = clampedBri
+        _isRecordingActive.value = active
+
+        if (activeChanged || (active && configChanged)) {
+            reconcileGlyphState(forceRestart = active && configChanged)
+        }
+    }
+
+    /**
+     * Updates Strip B recording style/pixel/brightness without altering the active flag.
+     */
+    fun updateRecordingConfig(
+        pixel: Int,
+        style: RecordingBlinkStyle,
+        brightness: Float
+    ) {
+        setRecordingActive(
+            active = _isRecordingActive.value,
+            pixel = pixel,
+            style = style,
+            brightness = brightness
+        )
+    }
+
+    /**
+     * Updates the **Priority 2** Shake Torch latch state (all `0..35` solidly lit with NO timer).
+     * Never cancels an active Priority 1 recording blink; delegates to [reconcileGlyphState].
+     */
+    fun setShakeTorchOn(
+        on: Boolean,
+        brightness: Float = shakeBrightness
+    ) {
+        val clampedBri = brightness.coerceIn(0.15f, 1.0f)
+        val briChanged = clampedBri != shakeBrightness
+        val stateChanged = _isShakeTorchOn.value != on
+
+        shakeBrightness = clampedBri
+        _isShakeTorchOn.value = on
+        _torchEnabled.value = on
+
+        if (stateChanged || (on && briChanged)) {
+            reconcileGlyphState(forceRestart = on && briChanged)
+        }
+    }
+
+    /**
+     * Updates Shake Torch brightness live while latched ON.
+     */
+    fun updateShakeBrightness(brightness: Float) {
+        val clampedBri = brightness.coerceIn(0.15f, 1.0f)
+        if (clampedBri == shakeBrightness) return
+        shakeBrightness = clampedBri
+        if (_isShakeTorchOn.value) {
+            reconcileGlyphState(forceRestart = true)
+        }
+    }
+
+    /**
+     * Single priority-based state arbiter:
+     * - **Priority 1:** `isRecordingActive == true` → blink `B1–B5` (`31..35` or chosen pixel).
+     *   If `isShakeTorchOn == true`, keep `0..30` solidly lit while `31..35` blinks.
+     * - **Priority 2:** Else if `isShakeTorchOn == true` → hold all `0..35` solidly lit with NO
+     *   auto-off timer and NO `turnOff()` calls from idle services.
+     * - **Priority 3:** Else → cancel the arbiter loop and call `turnOff()` once cleanly (only
+     *   when the arbiter previously owned hardware output).
+     */
+    fun reconcileGlyphState(forceRestart: Boolean = false) {
+        val recActive = _isRecordingActive.value
+        val shakeOn = _isShakeTorchOn.value
+
+        val targetMode = when {
+            recActive && shakeOn -> ArbiterMode.RECORDING_WITH_SHAKE_TORCH
+            recActive -> ArbiterMode.RECORDING_ONLY
+            shakeOn -> ArbiterMode.SHAKE_TORCH_ONLY
+            else -> ArbiterMode.IDLE
+        }
+
+        synchronized(lock) {
+            if (!forceRestart && targetMode == activeArbiterMode) {
+                if (targetMode == ArbiterMode.IDLE ||
+                    targetMode == ArbiterMode.SHAKE_TORCH_ONLY ||
+                    arbiterJob?.isActive == true
+                ) {
+                    return
+                }
+            }
+
+            arbiterJob?.cancel()
+            arbiterJob = null
+            activeArbiterMode = targetMode
+
+            when (targetMode) {
+                ArbiterMode.RECORDING_ONLY,
+                ArbiterMode.RECORDING_WITH_SHAKE_TORCH -> {
+                    arbiterOwnedOutput = true
+                    val includeShakeBase = (targetMode == ArbiterMode.RECORDING_WITH_SHAKE_TORCH)
+                    _torchEnabled.value = includeShakeBase
+                    startRecordingArbiterLoopLocked(includeShakeBase = includeShakeBase)
+                }
+
+                ArbiterMode.SHAKE_TORCH_ONLY -> {
+                    arbiterOwnedOutput = true
+                    _torchEnabled.value = true
+                    val full = FloatArray(GlyphMapping.CHANNEL_COUNT) { shakeBrightness }
+                    _frame.value = full
+                    if (isHardwarePhone3a && !isConnected) {
+                        ensureSessionIfConnectedLocked(allowRebind = true)
+                    }
+                    pushHardwareFrameLocked(full)
+                    Log.i(TAG, "Arbiter -> SHAKE_TORCH_ONLY (bri=${(shakeBrightness * 100).roundToInt()}%)")
+                }
+
+                ArbiterMode.IDLE -> {
+                    val shouldClear = arbiterOwnedOutput && !_torchEnabled.value
+                    arbiterOwnedOutput = false
+                    if (shouldClear) {
+                        _frame.value = FloatArray(GlyphMapping.CHANNEL_COUNT)
+                        if (isHardwarePhone3a && !isConnected) {
+                            ensureSessionIfConnectedLocked(allowRebind = true)
+                        }
+                        turnOffHardwareLocked()
+                        Log.i(TAG, "Arbiter -> IDLE (hardware cleared cleanly)")
+                    } else {
+                        Log.d(TAG, "Arbiter -> IDLE (no arbiter output owned; skipping turnOff)")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startRecordingArbiterLoopLocked(includeShakeBase: Boolean) {
+        val targetIndices = stripBIndicesFor(recordingPixel)
+        val style = recordingStyle
+        val recBri = recordingBrightness.coerceIn(0.10f, 1.0f)
+        val baseBri = shakeBrightness.coerceIn(0.15f, 1.0f)
+        Log.i(
+            TAG,
+            "Arbiter -> ${if (includeShakeBase) "RECORDING_WITH_SHAKE_TORCH" else "RECORDING_ONLY"} " +
+                "(style=${style.label}, pixel=$recordingPixel)"
+        )
+
+        arbiterJob = arbiterScope.launch {
+            try {
+                runCatching {
+                    ensureSessionOpen()
+                    refreshSessionIfStale(staleAfterMs = 15_000L)
+                }.onFailure { err ->
+                    Log.w(TAG, "Initial arbiter session check failed: ${err.message}")
+                }
+
+                when (style) {
+                    RecordingBlinkStyle.SMOOTH_PULSE -> {
+                        val periodMs = 1_100L
+                        val stepMs = 33L
+                        val startMs = System.currentTimeMillis()
+                        while (isActive && _isRecordingActive.value) {
+                            val elapsed = (System.currentTimeMillis() - startMs) % periodMs
+                            val phase = (elapsed.toFloat() / periodMs.toFloat()) * 2f * PI.toFloat()
+                            val wave = ((sin(phase - (PI.toFloat() / 2f)) + 1f) * 0.5f).coerceIn(0f, 1f)
+                            pushArbiterRecordingFrame(
+                                targetIndices = targetIndices,
+                                stripLevel = wave * recBri,
+                                includeShakeBase = includeShakeBase,
+                                baseLevel = baseBri
+                            )
+                            delay(stepMs)
+                        }
+                    }
+
+                    RecordingBlinkStyle.CRISP_TALLY -> {
+                        while (isActive && _isRecordingActive.value) {
+                            pushArbiterRecordingFrame(
+                                targetIndices = targetIndices,
+                                stripLevel = recBri,
+                                includeShakeBase = includeShakeBase,
+                                baseLevel = baseBri
+                            )
+                            delay(550L)
+                            if (!isActive || !_isRecordingActive.value) break
+                            pushArbiterRecordingFrame(
+                                targetIndices = targetIndices,
+                                stripLevel = 0f,
+                                includeShakeBase = includeShakeBase,
+                                baseLevel = baseBri
+                            )
+                            delay(550L)
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "Arbiter recording loop recovered from error: ${t.message}", t)
+            }
+        }
+    }
+
+    private fun pushArbiterRecordingFrame(
+        targetIndices: IntArray,
+        stripLevel: Float,
+        includeShakeBase: Boolean,
+        baseLevel: Float
+    ) {
+        try {
+            val snapshot = FloatArray(GlyphMapping.CHANNEL_COUNT) { idx ->
+                if (includeShakeBase && idx in 0..30) baseLevel else 0f
+            }
+            if (includeShakeBase) {
+                // Keep non-selected Strip B pixels lit if Shake Torch is ON and user picked a single pixel.
+                for (bIdx in GlyphMapping.B_RANGE) {
+                    snapshot[bIdx] = baseLevel
+                }
+            }
+            val clampedStrip = stripLevel.coerceIn(0f, 1f)
+            for (idx in targetIndices) {
+                if (idx in 0 until GlyphMapping.CHANNEL_COUNT) {
+                    snapshot[idx] = clampedStrip
+                }
+            }
+            synchronized(lock) {
+                if (isHardwarePhone3a && !isConnected) {
+                    ensureSessionIfConnectedLocked(allowRebind = true)
+                }
+                _frame.value = snapshot
+                pushHardwareFrameLocked(snapshot)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Arbiter frame push failed safely: ${t.message}")
+        }
+    }
+
+    // ==================== LIFECYCLE & SESSION MANAGEMENT ====================
+
     fun init() {
         synchronized(lock) {
             tornDown = false
@@ -232,11 +518,9 @@ class GlyphController(context: Context) {
         }
     }
 
-    /**
-     * Explicitly retries registering/opening the Glyph session (or re-binding if the service
-     * is disconnected), resetting retry backoff immediately.
-     */
     fun reconnect(): Boolean {
+        val shouldReconcile: Boolean
+        val openedNow: Boolean
         synchronized(lock) {
             tornDown = false
             if (!isHardwarePhone3a) return false
@@ -245,22 +529,25 @@ class GlyphController(context: Context) {
             lastReconnectAttemptMs = 0L
             lastBindAttemptMs = 0L
             if (serviceConnected && glyphManager != null) {
-                return registerAndOpenSessionLocked(reason = "manualReconnect")
+                openedNow = registerAndOpenSessionLocked(reason = "manualReconnect")
+                shouldReconcile = openedNow && (_isRecordingActive.value || _isShakeTorchOn.value)
+            } else {
+                unbindSafelyLocked()
+                sessionOpen = false
+                serviceConnected = false
+                isBinding = false
+                _isConnectedFlow.value = false
+                bindManagerLocked()
+                openedNow = sessionOpen
+                shouldReconcile = false
             }
-            unbindSafelyLocked()
-            sessionOpen = false
-            serviceConnected = false
-            isBinding = false
-            _isConnectedFlow.value = false
-            bindManagerLocked()
-            return sessionOpen
         }
+        if (shouldReconcile) {
+            reconcileGlyphState(forceRestart = true)
+        }
+        return openedNow
     }
 
-    /**
-     * Re-opens / re-registers the hardware session if disconnected (safe to call from
-     * `RecordingIndicatorService` right before starting or during a background blink loop).
-     */
     fun ensureSessionOpen(): Boolean {
         synchronized(lock) {
             tornDown = false
@@ -274,10 +561,8 @@ class GlyphController(context: Context) {
         }
     }
 
-    /**
-     * Re-opens the hardware session on resume if the service is already bound and closed.
-     */
     fun resume() {
+        val shouldReconcile: Boolean
         synchronized(lock) {
             tornDown = false
             if (!initialized || glyphManager == null) {
@@ -285,34 +570,31 @@ class GlyphController(context: Context) {
                 return
             }
             ensureSessionIfConnectedLocked(allowRebind = true)
-            if (_torchEnabled.value) {
+            shouldReconcile = _isRecordingActive.value || _isShakeTorchOn.value
+            if (!shouldReconcile && _torchEnabled.value) {
                 val full = FloatArray(GlyphMapping.CHANNEL_COUNT) { 1f }
                 _frame.value = full
                 pushHardwareFrameLocked(full)
             }
         }
+        if (shouldReconcile) {
+            reconcileGlyphState(forceRestart = true)
+        }
     }
 
     private fun shouldKeepSessionAlive(): Boolean {
-        return _torchEnabled.value || (keepAlivePredicate?.invoke() == true)
+        return _torchEnabled.value ||
+            _isShakeTorchOn.value ||
+            _isRecordingActive.value ||
+            (keepAlivePredicate?.invoke() == true)
     }
 
-    /**
-     * Called when the host Activity pauses.
-     * Turns off LEDs ONLY when neither Torch nor [keepAlivePredicate] is active.
-     * Never closes the shared session during tab switches or background recording detection.
-     */
     fun pause() {
         if (!shouldKeepSessionAlive()) {
             turnOff(force = false)
         }
     }
 
-    /**
-     * Releases the Glyph session and unbinds the service when the app/activity is destroyed,
-     * unless Torch or [keepAlivePredicate] (such as an active Recording Indicator Service)
-     * requires keeping the session open in the background.
-     */
     fun destroy() {
         synchronized(lock) {
             if (shouldKeepSessionAlive()) {
@@ -322,11 +604,13 @@ class GlyphController(context: Context) {
             tornDown = true
             cancelAutoReconnectLocked()
             autoReconnectAttempts = 0
+            arbiterJob?.cancel()
+            arbiterJob = null
+            activeArbiterMode = ArbiterMode.IDLE
+            arbiterOwnedOutput = false
             try {
                 if (sessionOpen && serviceConnected) {
-                    if (!_torchEnabled.value) {
-                        glyphManager?.turnOff()
-                    }
+                    glyphManager?.turnOff()
                     glyphManager?.closeSession()
                 }
             } catch (e: GlyphException) {
@@ -346,31 +630,25 @@ class GlyphController(context: Context) {
         }
     }
 
-    /**
-     * Absolute 36-channel frame rendering via official `GlyphManager.setFrameColors(int[])`.
-     * Preferred for Editor live sync, Animator playback, Physics Lab, Audio Visualizer, and Utilities.
-     */
+    // ==================== DIRECT FRAME RENDERING (UI / ENGINES) ====================
+
     fun setChannels(intensities: FloatArray) {
         val snapshot = FloatArray(GlyphMapping.CHANNEL_COUNT) { i ->
             if (i < intensities.size) intensities[i].coerceIn(0f, 1f) else 0f
         }
         synchronized(lock) {
+            // Respect active Priority 1 recording blink by preserving Strip B while foreground draws C/A.
+            if (_isRecordingActive.value || _isShakeTorchOn.value) {
+                return
+            }
             if (!isConnected && isHardwarePhone3a) {
                 ensureSessionIfConnectedLocked(allowRebind = true)
-            }
-            if (_torchEnabled.value && snapshot.any { it < 1f }) {
-                _torchEnabled.value = false
             }
             _frame.value = snapshot
             pushHardwareFrameLocked(snapshot)
         }
     }
 
-    /**
-     * Single-call absolute frame rendering that illuminates ONLY the given [indices]
-     * at [brightness] (`0f..1f`) while clearing all other channels, ensuring stutter-free sync
-     * (e.g. `intArrayOf(31, 32, 33, 34, 35)` for Full Strip B).
-     */
     fun setChannels(indices: IntArray, brightness: Float) {
         val clamped = brightness.coerceIn(0f, 1f)
         val snapshot = FloatArray(GlyphMapping.CHANNEL_COUNT)
@@ -382,25 +660,23 @@ class GlyphController(context: Context) {
             }
         }
         synchronized(lock) {
+            if (_isRecordingActive.value || _isShakeTorchOn.value) {
+                return
+            }
             if (!isConnected && isHardwarePhone3a) {
                 ensureSessionIfConnectedLocked(allowRebind = true)
-            }
-            if (_torchEnabled.value && snapshot.any { it < 1f }) {
-                _torchEnabled.value = false
             }
             _frame.value = snapshot
             pushHardwareFrameLocked(snapshot)
         }
     }
 
-    /**
-     * Toggles specific channels against the current frame state and pushes the resulting
-     * absolute 36-channel frame via [GlyphManager.setFrameColors] so hardware LEDs always
-     * match the on-screen state with zero async ordering races.
-     */
     fun toggleChannels(indices: IntArray, brightness: Float = 1f) {
         val clamped = brightness.coerceIn(0f, 1f)
         synchronized(lock) {
+            if (_isRecordingActive.value || _isShakeTorchOn.value) {
+                return
+            }
             if (!isConnected && isHardwarePhone3a) {
                 ensureSessionIfConnectedLocked(allowRebind = true)
             }
@@ -422,53 +698,72 @@ class GlyphController(context: Context) {
 
     fun setMasterBrightness(value: Float) {
         val clamped = value.coerceIn(0.05f, 1f)
+        val shouldReconcile: Boolean
         synchronized(lock) {
             _masterBrightness.value = clamped
-            if (_frame.value.any { it > 0f }) {
+            shouldReconcile = _isRecordingActive.value || _isShakeTorchOn.value
+            if (!shouldReconcile && _frame.value.any { it > 0f }) {
                 if (!isConnected && isHardwarePhone3a) {
                     ensureSessionIfConnectedLocked(allowRebind = true)
                 }
                 pushHardwareFrameLocked(_frame.value)
             }
         }
+        if (shouldReconcile) {
+            reconcileGlyphState(forceRestart = true)
+        }
     }
 
     fun setTorch(enabled: Boolean) {
+        val delegateToArbiter: Boolean
         synchronized(lock) {
             _torchEnabled.value = enabled
             if (enabled) {
-                if (!isConnected && isHardwarePhone3a) {
-                    ensureSessionIfConnectedLocked(allowRebind = true)
-                }
-                val full = FloatArray(GlyphMapping.CHANNEL_COUNT) { 1f }
-                _frame.value = full
-                pushHardwareFrameLocked(full)
+                _isShakeTorchOn.value = true
+                delegateToArbiter = true
             } else {
-                val empty = FloatArray(GlyphMapping.CHANNEL_COUNT)
-                _frame.value = empty
-                turnOffHardwareLocked()
+                _isShakeTorchOn.value = false
+                delegateToArbiter = true
             }
+        }
+        if (delegateToArbiter) {
+            reconcileGlyphState(forceRestart = enabled)
         }
     }
 
     /**
-     * Turns off all Glyph LEDs. When [force] is `false`, respects active Torch override and
-     * [protectBackgroundOutputPredicate] (e.g. an actively blinking `RecordingIndicatorService`).
+     * Turns off all Glyph LEDs. When [force] is `false`, respects active Recording Indicator,
+     * Shake Torch, Torch override, and [protectBackgroundOutputPredicate].
      */
     fun turnOff(force: Boolean = true) {
         synchronized(lock) {
-            if (!force && (_torchEnabled.value || protectBackgroundOutputPredicate?.invoke() == true)) {
+            if (!force && (
+                    _isRecordingActive.value ||
+                        _isShakeTorchOn.value ||
+                        _torchEnabled.value ||
+                        protectBackgroundOutputPredicate?.invoke() == true
+                    )
+            ) {
                 return
             }
-            _torchEnabled.value = false
+            if (force) {
+                _isShakeTorchOn.value = false
+                _torchEnabled.value = false
+                if (_isRecordingActive.value) {
+                    // Forced UI "Turn Off" clears Shake/Torch but never kills an active Recording tally.
+                    reconcileGlyphState(forceRestart = false)
+                    return
+                }
+                arbiterJob?.cancel()
+                arbiterJob = null
+                activeArbiterMode = ArbiterMode.IDLE
+                arbiterOwnedOutput = false
+            }
             _frame.value = FloatArray(GlyphMapping.CHANNEL_COUNT)
             turnOffHardwareLocked()
         }
     }
 
-    /**
-     * Scales a normalized 0f..1f channel array by [masterBrightness] into 0..4000 hardware units.
-     */
     fun toHardwareValues(intensities: FloatArray, masterScale: Float = _masterBrightness.value): IntArray {
         return IntArray(GlyphMapping.CHANNEL_COUNT) { i ->
             val v = if (i < intensities.size) intensities[i].coerceIn(0f, 1f) else 0f
@@ -478,11 +773,6 @@ class GlyphController(context: Context) {
         }
     }
 
-    /**
-     * Re-calls `openSession()` gently if the session has been idle/open longer than [staleAfterMs]
-     * in case Nothing OS silently reclaimed LED ownership without firing `onServiceDisconnected`.
-     * Never unbinds or disturbs an active frame push within the threshold.
-     */
     fun refreshSessionIfStale(staleAfterMs: Long = 20_000L): Boolean {
         synchronized(lock) {
             if (!isHardwarePhone3a) return false
@@ -503,6 +793,31 @@ class GlyphController(context: Context) {
             }
         }
     }
+
+    /**
+     * Pushes a short Strip B preview frame (used by the Settings "Test Blink" / pixel flash).
+     * Bypasses foreground-lock only when Recording/Shake Torch aren't actively owning Strip B.
+     */
+    fun pushPreviewStripB(indices: IntArray, level: Float) {
+        val clamped = level.coerceIn(0f, 1f)
+        val snapshot = FloatArray(GlyphMapping.CHANNEL_COUNT)
+        if (clamped > 0f) {
+            for (idx in indices) {
+                if (idx in 0 until GlyphMapping.CHANNEL_COUNT) {
+                    snapshot[idx] = clamped
+                }
+            }
+        }
+        synchronized(lock) {
+            if (!isConnected && isHardwarePhone3a) {
+                ensureSessionIfConnectedLocked(allowRebind = true)
+            }
+            _frame.value = snapshot
+            pushHardwareFrameLocked(snapshot)
+        }
+    }
+
+    // ==================== SDK BINDING & AUTO-RECONNECT ====================
 
     private fun bindManagerLocked() {
         try {
@@ -545,9 +860,7 @@ class GlyphController(context: Context) {
 
     private fun registerAndOpenSessionLocked(reason: String): Boolean {
         val manager = glyphManager ?: return false
-        if (!serviceConnected) {
-            return false
-        }
+        if (!serviceConnected) return false
         return try {
             val registered = manager.register(Glyph.DEVICE_24111)
             if (!registered) {
@@ -568,9 +881,9 @@ class GlyphController(context: Context) {
             _lastError.value = null
             _connectionState.value = GlyphConnectionState.Connected
             Log.i(TAG, "Glyph session opened ($reason) for Phone (3a) (DEVICE_24111)")
-            if (_torchEnabled.value) {
-                pushHardwareFrameLocked(FloatArray(GlyphMapping.CHANNEL_COUNT) { 1f })
-            } else if (_frame.value.any { it > 0f }) {
+            if (!_isRecordingActive.value && _isShakeTorchOn.value) {
+                pushHardwareFrameLocked(FloatArray(GlyphMapping.CHANNEL_COUNT) { shakeBrightness })
+            } else if (!_isRecordingActive.value && _frame.value.any { it > 0f }) {
                 pushHardwareFrameLocked(_frame.value)
             }
             true
@@ -655,7 +968,6 @@ class GlyphController(context: Context) {
 
     private fun shouldRetryAfterRegisterFailureLocked(): Boolean {
         val err = _lastError.value.orEmpty()
-        // Do not loop infinitely if Nothing OS explicitly refused registration (48h ADB debug expired).
         return !err.contains("register() returned false", ignoreCase = true)
     }
 
@@ -698,7 +1010,6 @@ class GlyphController(context: Context) {
             return registerAndOpenSessionLocked(reason = "reconnect")
         }
 
-        // Wait cleanly for the in-flight bindService() callback instead of calling register() prematurely.
         if (isBinding && now - lastBindAttemptMs < BIND_TIMEOUT_MS) {
             return false
         }
@@ -712,6 +1023,22 @@ class GlyphController(context: Context) {
         return sessionOpen
     }
 
+    private fun sanitizeStripBPixel(pixel: Int): Int {
+        return if (pixel == RecordingIndicatorDefaults.FULL_B_STRIP || pixel !in GlyphMapping.B_RANGE) {
+            RecordingIndicatorDefaults.FULL_B_STRIP
+        } else {
+            pixel
+        }
+    }
+
+    private fun stripBIndicesFor(pixel: Int): IntArray {
+        return if (pixel == RecordingIndicatorDefaults.FULL_B_STRIP || pixel !in GlyphMapping.B_RANGE) {
+            FULL_B_INDICES
+        } else {
+            intArrayOf(pixel)
+        }
+    }
+
     companion object {
         private const val TAG = "GlyphController"
         private const val RECONNECT_THROTTLE_MS = 1_500L
@@ -720,5 +1047,7 @@ class GlyphController(context: Context) {
         private const val AUTO_RECONNECT_BASE_MS = 1_500L
         private const val AUTO_RECONNECT_MAX_MS = 24_000L
         private const val MAX_AUTO_RECONNECT_ATTEMPTS = 8
+
+        val FULL_B_INDICES = intArrayOf(31, 32, 33, 34, 35)
     }
 }

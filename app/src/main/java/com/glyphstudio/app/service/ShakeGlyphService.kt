@@ -46,22 +46,20 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Togglable foreground service (`specialUse`) that listens to the accelerometer for a deliberate
- * double-peak shake and activates the Nothing Phone (3a) rear Glyph LEDs.
+ * Togglable foreground service (`specialUse`) that detects deliberate phone shakes and routes
+ * output exclusively through [GlyphController]'s unified priority state arbiter.
  *
- * Safety & lifecycle guarantees:
- * - Controlled persistently by `shakeToGlyphEnabled` in DataStore (default `false`).
- * - Flipping the toggle OFF stops the service, unregisters the [SensorEventListener], cancels any
- *   running pulse/flash animation, and calls `turnOff(force = false)` **only** when Shake itself
- *   turned the LEDs on (never interrupting an active `RecordingIndicatorService` blink on `B1–B5`).
- * - Respects the `allowWhenLocked` toggle using [PowerManager.isInteractive] and
- *   [KeyguardManager.isKeyguardLocked].
- * - Checks `GlyphController.isConnected` and wraps every SDK call in `try/catch` so transient binder
- *   drops never crash the service.
+ * Latch & conflict fixes:
+ * - Defaults to **Toggle ON/OFF** ([ShakeGlyphMode.TORCH_TOGGLE]) with a **2.5s cooldown** and
+ *   immediate detector buffer reset after every trigger so the back-swing never toggles it right back OFF.
+ * - Never calls `turnOff()` on `onDestroy()` or when idle; clears `isShakeTorchOn` ONLY when the
+ *   user explicitly toggles Shake OFF while `isShakeTorchOn == true`.
+ * - Never fights `RecordingIndicatorService` (Priority 1 always wins on Strip B `31..35`).
  */
 class ShakeGlyphService : Service(), SensorEventListener {
 
@@ -74,7 +72,8 @@ class ShakeGlyphService : Service(), SensorEventListener {
     private var keyguardManager: KeyguardManager? = null
 
     private var prefsJob: Job? = null
-    private var effectJob: Job? = null
+    private var torchStateJob: Job? = null
+    private var transientEffectJob: Job? = null
 
     @Volatile
     private var currentEnabled = false
@@ -91,12 +90,6 @@ class ShakeGlyphService : Service(), SensorEventListener {
     private var explicitStopRequested = false
     @Volatile
     private var hasConfirmedEnabledFromStore = false
-
-    // Tracks ownership so stopping Shake never shuts off LEDs lit by another feature or Rec Indicator.
-    @Volatile
-    private var didTurnOnGlyph = false
-    @Volatile
-    private var didTurnOnTorch = false
 
     // High-pass filtered acceleration peak detector state.
     private var gravityFiltered = SensorManager.GRAVITY_EARTH
@@ -129,6 +122,8 @@ class ShakeGlyphService : Service(), SensorEventListener {
 
         app.glyphController.init()
         app.glyphController.ensureSessionOpen()
+        _isOutputActive.value = app.glyphController.isShakeTorchOn.value
+        observeArbiterTorchState()
         registerSensorListener()
         observeSettings()
         ShakeGlyphTileService.requestUpdate(this)
@@ -139,8 +134,10 @@ class ShakeGlyphService : Service(), SensorEventListener {
             explicitStopRequested = true
             currentEnabled = false
             _isEnabled.value = false
-            cleanupShakeOutputIfOwned()
+            transientEffectJob?.cancel()
+            transientEffectJob = null
             unregisterSensorListener()
+            clearShakeTorchOnExplicitUserOff()
             serviceScope.launch {
                 runCatching { app.animationStore.setShakeToGlyphEnabled(false) }
                 ShakeGlyphTileService.requestUpdate(this@ShakeGlyphService)
@@ -164,6 +161,9 @@ class ShakeGlyphService : Service(), SensorEventListener {
         if (prefsJob?.isActive != true) {
             observeSettings()
         }
+        if (torchStateJob?.isActive != true) {
+            observeArbiterTorchState()
+        }
         ShakeGlyphTileService.requestUpdate(this)
         return START_STICKY
     }
@@ -180,11 +180,27 @@ class ShakeGlyphService : Service(), SensorEventListener {
         _isEnabled.value = false
         currentEnabled = false
         prefsJob?.cancel()
+        torchStateJob?.cancel()
+        transientEffectJob?.cancel()
+        transientEffectJob = null
         unregisterSensorListener()
-        cleanupShakeOutputIfOwned()
+        // Intentionally do NOT call turnOff() on onDestroy() unless the user explicitly toggled Shake OFF.
+        if (explicitStopRequested) {
+            clearShakeTorchOnExplicitUserOff()
+        }
         serviceScope.cancel()
         ShakeGlyphTileService.requestUpdate(this)
         super.onDestroy()
+    }
+
+    private fun observeArbiterTorchState() {
+        torchStateJob?.cancel()
+        torchStateJob = serviceScope.launch {
+            app.glyphController.isShakeTorchOn.collectLatest { torchOn ->
+                _isOutputActive.value = torchOn || (transientEffectJob?.isActive == true)
+                updateNotification(currentNotificationSubtitle())
+            }
+        }
     }
 
     private fun observeSettings() {
@@ -212,19 +228,21 @@ class ShakeGlyphService : Service(), SensorEventListener {
                     hasConfirmedEnabledFromStore = true
                     currentEnabled = true
                     _isEnabled.value = true
+                    if (brightnessChanged) {
+                        app.glyphController.updateShakeBrightness(currentBrightness)
+                    }
                     if (modeChanged || brightnessChanged) {
                         updateNotification(currentNotificationSubtitle())
                         ShakeGlyphTileService.requestUpdate(this@ShakeGlyphService)
                     }
-                    // If the user switches away from Torch Toggle while Shake torch is on, clear it safely.
-                    if (modeChanged && didTurnOnTorch && cfg.mode != ShakeGlyphMode.TORCH_TOGGLE) {
-                        turnOffIfOwned()
-                    }
                 } else if (explicitStopRequested || hasConfirmedEnabledFromStore) {
+                    explicitStopRequested = true
                     currentEnabled = false
                     _isEnabled.value = false
+                    transientEffectJob?.cancel()
+                    transientEffectJob = null
                     unregisterSensorListener()
-                    cleanupShakeOutputIfOwned()
+                    clearShakeTorchOnExplicitUserOff()
                     ShakeGlyphTileService.requestUpdate(this@ShakeGlyphService)
                     stopSelf()
                 }
@@ -235,6 +253,12 @@ class ShakeGlyphService : Service(), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent?) {
         if (!currentEnabled || event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
 
+        val now = System.currentTimeMillis()
+        // Enforce 2.5s cooldown immediately so back-swing spikes are ignored completely.
+        if (now - lastTriggerMs < COOLDOWN_MS) {
+            return
+        }
+
         val x = event.values[0]
         val y = event.values[1]
         val z = event.values[2]
@@ -242,14 +266,11 @@ class ShakeGlyphService : Service(), SensorEventListener {
 
         // Smooth gravity baseline so slow tilts never trigger a shake.
         gravityFiltered = gravityFiltered * 0.85f + magnitude * 0.15f
-        val linearAccel = kotlin.math.abs(magnitude - gravityFiltered)
+        val linearAccel = abs(magnitude - gravityFiltered)
 
         // Sensitivity 0f -> 19.5 m/s², 1f -> 7.5 m/s².
         val threshold = MAX_SHAKE_THRESHOLD - (currentSensitivity * (MAX_SHAKE_THRESHOLD - MIN_SHAKE_THRESHOLD))
         if (linearAccel < threshold) return
-
-        val now = System.currentTimeMillis()
-        if (now - lastTriggerMs < COOLDOWN_MS) return
 
         if (now - lastPeakMs <= PEAK_WINDOW_MS) {
             peakCount++
@@ -259,17 +280,27 @@ class ShakeGlyphService : Service(), SensorEventListener {
         lastPeakMs = now
 
         if (peakCount >= REQUIRED_PEAKS) {
-            peakCount = 0
+            resetDetectorBuffer(triggerTimeMs = now)
             if (!isDeviceAllowedToTrigger()) {
                 Log.d(TAG, "Shake ignored because screen is off/locked.")
                 return
             }
-            lastTriggerMs = now
             onShakeDetected()
         }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    /**
+     * Resets peak buffer & baseline immediately after a trigger so the return swing of the same
+     * shake can never double-fire and toggle the Glyph right back OFF.
+     */
+    private fun resetDetectorBuffer(triggerTimeMs: Long) {
+        lastTriggerMs = triggerTimeMs
+        lastPeakMs = 0L
+        peakCount = 0
+        gravityFiltered = SensorManager.GRAVITY_EARTH
+    }
 
     private fun isDeviceAllowedToTrigger(): Boolean {
         if (currentAllowLocked) return true
@@ -287,58 +318,47 @@ class ShakeGlyphService : Service(), SensorEventListener {
 
         when (mode) {
             ShakeGlyphMode.TORCH_TOGGLE -> {
-                if (didTurnOnTorch && app.glyphController.torchEnabled.value) {
-                    turnOffIfOwned()
-                } else {
-                    effectJob?.cancel()
-                    effectJob = null
+                transientEffectJob?.cancel()
+                transientEffectJob = null
+                val nextOn = !app.glyphController.isShakeTorchOn.value
+                if (nextOn) {
                     app.stopActiveGenerators(clearHardware = false)
-                    try {
-                        if (!app.glyphController.isConnected) {
-                            app.glyphController.ensureSessionOpen()
-                        }
-                        val full = FloatArray(GlyphMapping.CHANNEL_COUNT) { bri }
-                        didTurnOnGlyph = true
-                        didTurnOnTorch = true
-                        _isOutputActive.value = true
-                        app.glyphController.setTorch(true)
-                        app.glyphController.setChannels(full)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "Failed to toggle Shake torch ON: ${t.message}")
-                        didTurnOnGlyph = false
-                        didTurnOnTorch = false
-                        _isOutputActive.value = false
-                    }
-                    updateNotification(currentNotificationSubtitle())
                 }
+                app.glyphController.setShakeTorchOn(nextOn, brightness = bri)
+                _isOutputActive.value = nextOn
+                updateNotification(currentNotificationSubtitle())
             }
 
             ShakeGlyphMode.PULSE_BURST -> {
-                if (_isOutputActive.value && !didTurnOnTorch) {
-                    turnOffIfOwned()
+                if (transientEffectJob?.isActive == true) {
+                    transientEffectJob?.cancel()
+                    transientEffectJob = null
+                    app.glyphController.setShakeTorchOn(false)
+                    _isOutputActive.value = false
                     return
                 }
-                startPulseBurst(bri)
+                startTransientPulseBurst(bri)
             }
 
             ShakeGlyphMode.QUICK_FLASH -> {
-                if (_isOutputActive.value && !didTurnOnTorch) {
-                    turnOffIfOwned()
+                if (transientEffectJob?.isActive == true) {
+                    transientEffectJob?.cancel()
+                    transientEffectJob = null
+                    app.glyphController.setShakeTorchOn(false)
+                    _isOutputActive.value = false
                     return
                 }
-                startQuickFlash(bri)
+                startTransientQuickFlash(bri)
             }
         }
     }
 
-    private fun startPulseBurst(maxBri: Float) {
-        effectJob?.cancel()
-        didTurnOnTorch = false
-        didTurnOnGlyph = true
+    private fun startTransientPulseBurst(maxBri: Float) {
+        transientEffectJob?.cancel()
         _isOutputActive.value = true
         updateNotification(currentNotificationSubtitle())
 
-        effectJob = serviceScope.launch {
+        transientEffectJob = serviceScope.launch {
             try {
                 app.stopActiveGenerators(clearHardware = false)
                 val pulseDurationMs = 720L
@@ -349,12 +369,16 @@ class ShakeGlyphService : Service(), SensorEventListener {
                 repeat(totalPulses) {
                     val startMs = System.currentTimeMillis()
                     while (isActive) {
+                        if (app.glyphController.isRecordingActive.value) {
+                            // Yield cleanly so Priority 1 recording blink stays uncontested.
+                            return@launch
+                        }
                         val elapsed = System.currentTimeMillis() - startMs
                         if (elapsed >= pulseDurationMs) break
                         val progress = elapsed.toFloat() / pulseDurationMs.toFloat()
                         val wave = sin(progress * PI.toFloat()).coerceIn(0f, 1f) * maxBri
                         for (i in full.indices) full[i] = wave
-                        pushFrameSafely(full)
+                        runCatching { app.glyphController.setChannels(full) }
                         delay(stepMs)
                     }
                 }
@@ -363,78 +387,48 @@ class ShakeGlyphService : Service(), SensorEventListener {
             } catch (t: Throwable) {
                 Log.w(TAG, "Pulse burst error recovered: ${t.message}")
             } finally {
-                turnOffIfOwned()
+                _isOutputActive.value = app.glyphController.isShakeTorchOn.value
+                app.glyphController.reconcileGlyphState()
+                updateNotification(currentNotificationSubtitle())
             }
         }
     }
 
-    private fun startQuickFlash(maxBri: Float) {
-        effectJob?.cancel()
-        didTurnOnTorch = false
-        didTurnOnGlyph = true
+    private fun startTransientQuickFlash(maxBri: Float) {
+        transientEffectJob?.cancel()
         _isOutputActive.value = true
         updateNotification(currentNotificationSubtitle())
 
-        effectJob = serviceScope.launch {
+        transientEffectJob = serviceScope.launch {
             try {
                 app.stopActiveGenerators(clearHardware = false)
-                val full = FloatArray(GlyphMapping.CHANNEL_COUNT) { maxBri }
-                pushFrameSafely(full)
+                if (!app.glyphController.isRecordingActive.value) {
+                    runCatching {
+                        app.glyphController.setChannels(FloatArray(GlyphMapping.CHANNEL_COUNT) { maxBri })
+                    }
+                }
                 delay(QUICK_FLASH_DURATION_MS)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
                 Log.w(TAG, "Quick flash error recovered: ${t.message}")
             } finally {
-                turnOffIfOwned()
+                _isOutputActive.value = app.glyphController.isShakeTorchOn.value
+                app.glyphController.reconcileGlyphState()
+                updateNotification(currentNotificationSubtitle())
             }
         }
-    }
-
-    private fun pushFrameSafely(frame: FloatArray) {
-        try {
-            if (!app.glyphController.isConnected) {
-                app.glyphController.ensureSessionOpen()
-            }
-            app.glyphController.setChannels(frame)
-        } catch (t: Throwable) {
-            Log.w(TAG, "Shake frame push failed safely: ${t.message}")
-        }
-    }
-
-    private fun cleanupShakeOutputIfOwned() {
-        effectJob?.cancel()
-        effectJob = null
-        turnOffIfOwned()
     }
 
     /**
-     * Turns off the Glyph LEDs ONLY if Shake itself turned them on, and never interrupts an
-     * actively blinking [RecordingIndicatorService] on Strip B (`B1–B5`).
+     * Releases Shake Torch strictly when the user explicitly toggles Shake OFF while
+     * [GlyphController.isShakeTorchOn] is `true`. Arbiter keeps Priority 1 recording blink active.
      */
-    private fun turnOffIfOwned() {
-        val owned = didTurnOnGlyph
-        val ownedTorch = didTurnOnTorch
-        didTurnOnGlyph = false
-        didTurnOnTorch = false
-        _isOutputActive.value = false
-
-        if (!owned) return
-
-        val recBlinking = RecordingIndicatorService.isBlinking.value
-        try {
-            if (!app.glyphController.isConnected) {
-                app.glyphController.ensureSessionOpen()
-            }
-            if (ownedTorch && app.glyphController.torchEnabled.value) {
-                app.glyphController.setTorch(false)
-            } else if (!recBlinking) {
-                app.glyphController.turnOff(force = false)
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Safe turnOff() failed in ShakeGlyphService: ${t.message}")
+    private fun clearShakeTorchOnExplicitUserOff() {
+        if (app.glyphController.isShakeTorchOn.value) {
+            app.glyphController.setShakeTorchOn(false)
         }
-        updateNotification(currentNotificationSubtitle())
+        _isOutputActive.value = false
     }
 
     private fun registerSensorListener() {
@@ -459,6 +453,7 @@ class ShakeGlyphService : Service(), SensorEventListener {
         } finally {
             sensorRegistered = false
             peakCount = 0
+            lastPeakMs = 0L
         }
     }
 
@@ -513,7 +508,7 @@ class ShakeGlyphService : Service(), SensorEventListener {
     }
 
     private fun currentNotificationSubtitle(): String = when {
-        _isOutputActive.value -> "Active · ${currentMode.label}"
+        _isOutputActive.value -> "Latched ON · ${currentMode.label}"
         else -> "Armed · ${currentMode.label} (${(currentSensitivity * 100).toInt()}%)"
     }
 
@@ -569,7 +564,7 @@ class ShakeGlyphService : Service(), SensorEventListener {
         private const val MIN_SHAKE_THRESHOLD = 7.5f
         private const val PEAK_WINDOW_MS = 450L
         private const val REQUIRED_PEAKS = 2
-        private const val COOLDOWN_MS = 1_200L
+        private const val COOLDOWN_MS = 2_500L
         private const val QUICK_FLASH_DURATION_MS = 3_000L
 
         private val _isEnabled = MutableStateFlow(false)
