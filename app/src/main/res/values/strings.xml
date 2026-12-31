@@ -1,13 +1,13 @@
 <resources>
-    <string name="app_name">GlyphStudio</string>
-    <string name="tile_label">GlyphStudio</string>
-    <string name="quick_tile_label">Glyph3A</string>
-    <string name="widget_label">GlyphStudio Controls</string>
+    <string name="app_name">HYDROGEN</string>
+    <string name="tile_label">HYDROGEN</string>
+    <string name="quick_tile_label">HYDROGEN</string>
+    <string name="widget_label">HYDROGEN Controls</string>
     <string name="widget_description">Toggle Torch, stop Glyph lights, or launch your last preset.</string>
-    <string name="notif_listener_label">Glyph3A System Gauges</string>
+    <string name="notif_listener_label">HYDROGEN System Gauges</string>
     <string name="rec_indicator_channel_name">Recording Indicator</string>
     <string name="rec_indicator_notif_title">Glyph Tally Standby</string>
-    <string name="camera_watcher_label">Glyph3A Stock Camera Watcher</string>
+    <string name="camera_watcher_label">HYDROGEN Stock Camera Watcher</string>
     <string name="camera_watcher_description">Detects active video recording inside the stock Nothing Camera app (timer or stop/pause button) to blink Strip B. Ignores all other apps.</string>
     <string name="shake_tile_label">Shake Glyph</string>
     <string name="shake_glyph_channel_name">Shake to Glyph</string>

@@ -6,4 +6,4 @@
     android:canRetrieveWindowContent="true"
     android:description="@string/camera_watcher_description"
     android:notificationTimeout="100"
-    android:settingsActivity="com.glyphstudio.app.MainActivity" />
+    android:settingsActivity="com.hydrogen.app.MainActivity" />

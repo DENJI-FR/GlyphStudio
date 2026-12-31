@@ -8,6 +8,6 @@
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
 }
--keepclasseswithmembers class com.glyphstudio.app.data.** {
+-keepclasseswithmembers class com.hydrogen.app.data.** {
     kotlinx.serialization.KSerializer serializer(...);
 }

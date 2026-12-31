@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "GlyphStudio"
+rootProject.name = "HYDROGEN"
 include(":app")

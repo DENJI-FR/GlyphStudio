@@ -8,15 +8,15 @@ plugins {
 }
 
 android {
-    namespace = "com.glyphstudio.app"
+    namespace = "com.hydrogen.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.glyphstudio.app"
+        applicationId = "com.hydrogen.app"
         minSdk = 34
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.8.4"
+        versionCode = 30
+        versionName = "3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

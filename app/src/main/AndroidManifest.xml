@@ -47,7 +47,7 @@
         android:required="false" />
 
     <application
-        android:name=".GlyphStudioApp"
+        android:name=".HydrogenApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -55,7 +55,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.GlyphStudio">
+        android:theme="@style/Theme.Hydrogen">
 
         <!-- Nothing Glyph SDK Key ("test" works in debug mode with adb setting enabled) -->
         <meta-data
@@ -66,7 +66,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.GlyphStudio"
+            android:theme="@style/Theme.Hydrogen"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -74,7 +74,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Quick Settings Tile ("Glyph3A"): Cycle Toys / Visualizer / Torch / Last Sequence -->
+        <!-- Quick Settings Tile ("HYDROGEN"): Cycle Toys / Visualizer / Torch / Last Sequence -->
         <service
             android:name=".service.GlyphQuickTileService"
             android:exported="true"
@@ -148,10 +148,10 @@
             android:name=".receiver.JarvisGlyphBridgeReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.glyphstudio.app.action.TTS_LEVEL" />
-                <action android:name="com.glyphstudio.app.action.PLAY_SEQUENCE" />
-                <action android:name="com.glyphstudio.app.action.THERMAL_ALERT" />
-                <action android:name="com.glyphstudio.app.action.CLEAR" />
+                <action android:name="com.hydrogen.app.action.TTS_LEVEL" />
+                <action android:name="com.hydrogen.app.action.PLAY_SEQUENCE" />
+                <action android:name="com.hydrogen.app.action.THERMAL_ALERT" />
+                <action android:name="com.hydrogen.app.action.CLEAR" />
             </intent-filter>
         </receiver>
 
