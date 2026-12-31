@@ -1,7 +1,8 @@
-# GlyphStudio Prebuilt APKs
+# HYDROGEN Prebuilt APKs
 
 Direct downloads (`minSdk 34`, `targetSdk 35`, R8-minified, debug-signed with the same keystore so upgrades install in place):
-- **Latest:** `GlyphStudio-v1.8.4.apk` (4.6 MB — Responsive **Shake to Glyph**: 3-axis per-component gravity filter, default sensitivity raised to `70%` (`5.6 m/s²`), lowered threshold curve (`12.0 → 2.8 m/s²`), single strong-flick fast path + debounced 2-stroke detection (`65–750ms`), keeping `2.5s` anti-bounce cooldown)
+- **Latest:** `HYDROGEN-v3.0.apk` (4.6 MB — Full rebrand to **HYDROGEN 3.0**: repo `DENJI-FR/HYDROGEN`, package `com.hydrogen.app`, `HydrogenApp`, `HydrogenTheme`, `versionCode 30`, `versionName 3.0`, all UI/tile/widget/intent labels updated; includes unified arbiter, responsive 3-axis Shake to Glyph, and Recording Indicator)
+- Previous: `GlyphStudio-v1.8.4.apk` (4.6 MB — Responsive **Shake to Glyph**: 3-axis per-component gravity filter, default sensitivity raised to `70%` (`5.6 m/s²`), lowered threshold curve (`12.0 → 2.8 m/s²`), single strong-flick fast path + debounced 2-stroke detection (`65–750ms`), keeping `2.5s` anti-bounce cooldown)
 - Previous: `GlyphStudio-v1.8.3.apk` (4.6 MB — Unified `GlyphController` priority state arbiter (**Priority 1:** Video Recording `B1–B5`, **Priority 2:** Shake Torch `0..35`, **Priority 3:** Idle) with single `arbiterJob`; fixed Shake latching with **2.5s cooldown** + buffer reset and removed competing `turnOff()` calls; both Shake Torch and Recording blink now work reliably and simultaneously)
 - Previous: `GlyphStudio-v1.8.2.apk` (4.6 MB — Added fully togglable **Shake to Glyph** (`ShakeGlyphService` `specialUse` foreground service + persistent DataStore toggle/mode/sensitivity/brightness/lockscreen prefs, collapsible Nothing OS card in **Tools → System**, and 1-tap **`Shake Glyph`** Quick Settings Tile); preserves active Recording Indicator blinks on `B1–B5`)
 - Previous: `GlyphStudio-v1.8.1.apk` (4.5 MB — Hardened `GlyphController` auto-reconnect on `onServiceDisconnected` & dead-binder IPC with 1.5s exponential backoff (max 8 attempts / 24s), guarded all `GlyphManager` / `GlyphFrame` calls in `try/catch`, kept `START_STICKY` in `RecordingIndicatorService`, and added on-the-fly reconnect checks before every blink tick, `turnOff()`, and `pushStripBFrame()`)
@@ -23,4 +24,4 @@ Direct downloads (`minSdk 34`, `targetSdk 35`, R8-minified, debug-signed with th
 - Previous: `GlyphStudio-v1.1.0.apk` (3.7 MB — Composer sequencer, 4-band FFT Pro Music Visualizer, `Glyph3A` Quick Settings Tile, Play extras, strict `Common.is24111()` lock)
 - Previous: `GlyphStudio-v1.0.0.apk` (3.5 MB — Simulator Mode preview)
 
-Source code lives on the [`main`](https://github.com/DENJI-FR/GlyphStudio/tree/main) branch.
+Source code lives on the [`main`](https://github.com/DENJI-FR/HYDROGEN/tree/main) branch.
